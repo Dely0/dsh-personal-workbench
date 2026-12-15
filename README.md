@@ -94,6 +94,7 @@ pnpm build && pnpm dev:install   # 装盘到本机 profile（装完重启 dsh we
 
 | 版本 | 要点 |
 |---|---|
+| **1.17.3** | 修复 React 19 宿主下的客户端启动异常（[#23](https://github.com/Dely0/dsh-personal-workbench/issues/23)），支持 DSH `0.3.0-rc.2`（[#24](https://github.com/Dely0/dsh-personal-workbench/issues/24)）。详见[发布说明](docs/releases/v1.17.3.md) |
 | **1.17.2** | **两处「点开就废」的可用性修复**：① **模型选择器一个模型都列不出来**（[issue #19](https://github.com/Dely0/dsh-personal-workbench/issues/19) / PR [#20](https://github.com/Dely0/dsh-personal-workbench/pull/20)，[@SnowNight777](https://github.com/SnowNight777)）—— DSH 0.2.1-rc.3 上宿主 `directoryFor(sessionId)` 先查 `sessions.scope()`，scope 只在有人 `retain()` 之后才物化，而 `ModelPicker` 自己挑会话却从不 retain ⇒ 先报 `ui-model-selection: session "…" resolved no scope`，补掉后首次建目录再报 `cannot get property "remote.session" without inject`（cordis traceable 服务把服务实例 `ctx` 影射成调用方 ctx）。本版取目录前按契约 retain（引用计数、卸载/切会话释放）、挑会话口径收敛到 `pickDirectorySessionId()`、调用宿主服务改走 `ctx.inject(['remote.session'])` 的子 ctx（可选依赖，不把没装该 provider 的机器整块面板 pending），重试判据只认 `resolved no scope` / `resolved no binding`。② **「AI 执行」弹窗拿不到「开始」**（[issue #17](https://github.com/Dely0/dsh-personal-workbench/issues/17) / PR [#21](https://github.com/Dely0/dsh-personal-workbench/pull/21)，[@WUWAN01](https://github.com/WUWAN01) 报告）—— `.wb-modal` 无高度上限、操作栏走普通文档流，1080p/150% 下弹窗高于视口、底部「取消/开始」被推到屏幕外且整页滚动救不回来（`task_sessions` 0 行）；本版加 `max-height:min(88vh,900px)`、`overflow-y:auto`、`overscroll-behavior:contain`，底栏改 `position:sticky` 并补图层底色，附「缺一条规则就红」的 CSS 判据与实机双相位探针 `scripts/repro/repro-issue17-modal-overflow.mjs`。同版合入 i18n 深度翻译二轮（[PR #18](https://github.com/Dely0/dsh-personal-workbench/pull/18)，[@Chewbacca96](https://github.com/Chewbacca96)）。详见 [docs/releases/v1.17.2.md](docs/releases/v1.17.2.md) |
 | **1.17.1** | **修复 issue #15：点子页「新建 / 重命名文件夹」点了没反应**（v1.16.3 客户端拆分的残留）—— 五个「新建文件夹」入口与卡片 hover 的 ✎ 从 1.16.3 起只改 `folderForm` 状态、**没有任何组件读它**，于是没弹窗、没请求、没报错；本版按拆分前的 DOM 恢复文件夹弹窗（新建/重命名两模式、Enter 提交、Esc/遮罩取消、空标题禁用），并让 `Modal` 优先聚焦 `[data-autofocus]` 主字段（否则焦点落在关闭按钮上，打字没反应）。同版新增 `test/ideasFolderForm.test.mjs`（hook 暴露的状态/动作必须有渲染层读者，防"只写不读"静默丢失回归），并修掉验收链在英文界面下的两处假红（「返回对话」定位改共享表达式、expert 真实模型跳过显式登记）。详见 [`docs/releases/v1.17.1.md`](docs/releases/v1.17.1.md) |
 | **1.17.0** | **角色库/专家 UI 可用性 + 英文界面（i18n）+ 宿主浮层挂载**：修掉专家草稿预览一字一行/横向溢出、设置页「继续修改」后弹窗不关、「查看草稿」被设置弹窗遮挡、界面露出 `**` 与角色来源标签重复；设置新增**语言**（自动/中文/English），顶栏、设置、角色库/专家、快速录入、任务表单与知识库等顶层界面支持英文，语言保存后重启仍保留；浮层改为优先挂宿主 `[data-shell-overlay]` 层并补 `pointer-events`，修复桌面端设置弹窗与模型列表被面板盖住（[issue #14](https://github.com/Dely0/dsh-personal-workbench/issues/14)）。英文界面见 [issue #12](https://github.com/Dely0/dsh-personal-workbench/issues/12)。详见 [`docs/releases/v1.17.0.md`](docs/releases/v1.17.0.md) |
@@ -121,6 +122,7 @@ pnpm build && pnpm dev:install   # 装盘到本机 profile（装完重启 dsh we
 
 ## 致谢
 
+- **[@QYQ-YYC](https://github.com/QYQ-YYC)** 和 **[@Chitose0417](https://github.com/Chitose0417)** —— 分别报告了 React 19 启动异常（#23）与 DSH 0.3.0-rc.2 兼容需求（#24）。
 - **[@Guojing6](https://github.com/Guojing6)** —— v1.15.1 的多项能力源自其 fork
   [`Guojing6/dsh-workbench`](https://github.com/Guojing6/dsh-workbench)：任务资料夹改用任务 ID、
   快录附件、模型选择器、`/workbench` 斜杠命令、请求围栏加固；并定位了两个我们一直带着的真 bug。
@@ -212,6 +214,9 @@ release checklist lives in [`docs/release-checklist.md`](docs/release-checklist.
 verification chain in [`scripts/dev-verify.mjs`](scripts/dev-verify.mjs).
 
 ## Credits & License
+
+Thanks to [@QYQ-YYC](https://github.com/QYQ-YYC) for reporting the React 19 startup error (#23)
+and [@Chitose0417](https://github.com/Chitose0417) for requesting DSH 0.3.0-rc.2 support (#24).
 
 Community project, not affiliated with DeepSeek; provided as-is. **v1.17.2** ships fixes and translations
 from [@SnowNight777](https://github.com/SnowNight777) (model picker, #19/#20),

@@ -44,7 +44,7 @@ const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url),
 const HOST_HEAD = '0.1.5-rc.1'
 
 /** 当前必须被覆盖的最新核心（DSH 每升一个大版本，把它往前推一格）。 */
-const NEWEST_HOST = '0.2.0-rc.2'
+const NEWEST_HOST = '0.3.0-rc.2'
 
 test('pluginEntry: 宿主 inject 包含 commands（前置），且绝不包含 llm（可选增强）', () => {
   assert.ok(plugin.inject.includes('commands'), '/workbench 命令需要 commands 服务，缺了就不该启动')
@@ -169,8 +169,9 @@ test('pluginEntry: 上面那个区间判定器本身是可信的（否则断言�
 })
 
 test('pluginEntry: dsh-* peer 区间同时覆盖能力门槛与最新核心，且不退化', () => {
-  /** 4 个 `@deepseek-ai/dsh-*` 依赖的区间形状必须是"并列的 caret"，不能是一把梭。 */
-  const DSH_PEERS = ['@deepseek-ai/dsh-commands', '@deepseek-ai/dsh-host-webserver', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-tools']
+  // 可选的 dsh-scope 也参与宿主版本检查。
+  const DSH_PEERS = Object.keys(pkg.peerDependencies).filter(name => name.startsWith('@deepseek-ai/dsh-'))
+  assert.ok(DSH_PEERS.includes('@deepseek-ai/dsh-scope'))
 
   const commands = pkg.peerDependencies['@deepseek-ai/dsh-commands']
   assert.equal(
@@ -191,11 +192,12 @@ test('pluginEntry: dsh-* peer 区间同时覆盖能力门槛与最新核心，�
   assert.equal(/\*/.test(commands), false, `peer 区间不许出现 *：${commands}`)
   assert.equal(/>=\s*0/.test(commands), false, `peer 区间不许退化成 >=0：${commands}`)
 
-  // 4) 另外三个 dsh-* peer 同样要同时覆盖两个版本
+  // 4) 新旧主机都必须通过预检，下一条核心线需另行验证。
   for (const name of DSH_PEERS) {
     const range = pkg.peerDependencies[name]
     assert.equal(typeof range === 'string' && range.trim() !== '', true, `peer 缺少 ${name}`)
-    for (const version of [HOST_HEAD, NEWEST_HOST]) {
+    assert.equal(satisfies('0.4.0-rc.1', range), false, `${name} 误放行未验证的核心版本`)
+    for (const version of [HOST_HEAD, '0.2.0-rc.2', '0.2.3-alpha.3', NEWEST_HOST]) {
       assert.equal(satisfies(version, range), true, `${name} 的区间漏了 ${version}：${range}`)
     }
   }

@@ -31,6 +31,7 @@ const BUILD_ID = readBuildId()
 const EXTERNALS = [
   'react',
   'react/jsx-runtime',
+  'react-dom',
   'react-dom/client',
   '@deepseek-ai/cordis',
   '@deepseek-ai/dsh-client-runtime',
@@ -49,11 +50,7 @@ const clientConfig: UserConfig = {
   minify: true,
   sourcemap: false,
   clean: false,
-  /**
-   * react-dom 是 CommonJS 且带 `process.env.NODE_ENV` 分支；浏览器没有 process，
-   * 不折叠这处引用会让插件在 `__ModuleLoader__` 里直接抛 "process is not defined"。
-   * 固定成 production 同时把 React 的开发期告警代码整段摇掉。
-   */
+  // 浏览器没有 process，构建时折叠开发环境分支。
   define: {
     'process.env.NODE_ENV': JSON.stringify('production'),
   },
