@@ -61,11 +61,14 @@ function buildOpenQuickEntry() {
     'use strict'
     const { settings, runtime, state, detectWslHost, decideQuickWorkspaceDefault, quickFollowFolderDefault } = deps
     const setQuickText = (value) => { state.quickText = value }
+    const setQuickTitle = (value) => { state.quickTitle = value }
+    const setQuickIncludeSubtasks = (value) => { state.quickIncludeSubtasks = value }
     const setQuickWorkspace = (value) => { state.quickWorkspace = value }
     const setQuickWorkspaceSource = (value) => { state.quickWorkspaceSource = value }
     const setQuickWorkspaceTouched = (value) => { state.quickWorkspaceTouched = value }
     const setQuickFollowFolder = (value) => { state.quickFollowFolder = value }
     const setShowQuick = (value) => { state.showQuick = value }
+    const clearQuickAttachments = () => { state.attachmentsCleared = true }
     /*
      * 角色/技能复位（T4/D13-B + 2026-10-01）仍在**装配层**的 openQuickEntry 里
      * （P6-3 会换成 AI 会话域的 resetClarifyPicker）—— 本文件测的是工作区预填，
@@ -89,6 +92,11 @@ function buildOpenQuickEntry() {
 }
 
 const open = buildOpenQuickEntry()
+
+test('接线行为：每次新录入都清理旧附件', () => {
+  const state = open({ settings: { quickWorkspaceRecent: [], defaultWorkspace: '', autoCreateTypeFolders: false } })
+  assert.equal(state.attachmentsCleared, true)
+})
 
 test('接线行为：抽得到源码里真实的 openIntake / applyDecision（抽不到就是这条红，不是静默跳过）', () => {
   assert.ok(open !== null,
@@ -131,6 +139,8 @@ test('接线行为：预填值只由设置决定，且调用点真的把 recent 
   assert.equal(empty.quickWorkspaceSource, 'unset')
   // 打开弹窗要清空输入、要真的弹出来、并且预填值不算"用户改过"
   assert.equal(empty.quickText, '')
+  assert.equal(empty.quickTitle, '')
+  assert.equal(empty.quickIncludeSubtasks, false)
   assert.equal(empty.showQuick, true)
   assert.equal(empty.quickWorkspaceTouched, false)
 })

@@ -1,18 +1,10 @@
-/**
- * D17 / P7-2：`WorkbenchApp` 的**提示层** JSX（搬迁前 index.tsx 的第 845–1001 行）。
- *
- * 逐字搬出 —— 内层行的缩进一个字没改，只把外层标签挪进本文件的 `return`，
- * 所以拼装出来的 DOM 与拆分前逐层一致（弹窗刻意留在原来的位置上，不改层叠顺序）。
- *
- * 依赖以 `WorkbenchAssembly` 整体注入，这里只**解构自己真正用到的那几个** ——
- * 解构名与入口里的局部名逐个一致（不把 `selected` 改写成 `data.selected`，
- * 既有判据锚的就是这些原文）。
- */
+/** 工作台提示层，包含 AI 会话配置、草稿、提醒及文件夹弹窗。 */
 import type { WorkbenchAssembly } from './assembly.js'
 import { DraftBanner } from '../components/DraftBanner.js'
 import { Icon } from '../components/Icon.js'
 import { Modal } from '../components/Modal.js'
 import { ModelPicker } from '../components/ModelPicker.js'
+import { AttachmentPicker } from '../components/AttachmentPicker.js'
 import { PersonaPicker } from '../components/PersonaPicker.js'
 import { SkillPicker } from '../components/SkillPicker.js'
 import { fmtTime } from '../format.js'
@@ -20,7 +12,7 @@ import { useI18n } from '../i18n.js'
 
 export function WorkbenchOverlays(props: WorkbenchAssembly): JSX.Element {
   const { t } = useI18n()
-  const { modelModalityTable, promptModal, promptModelSelection, promptPersona, selectedSkills, skillCatalog, skillProblem, skillsAvailable, skillsLoading } = props.ai
+  const { modelModalityTable, promptModal, promptModelSelection, promptAttachments, promptPersona, selectedSkills, skillCatalog, skillProblem, skillsAvailable, skillsLoading } = props.ai
   const { cancelPrompt, confirmPrompt, loadSkills, setModelModalityTable, setPromptModal, setPromptModelSelection, setPromptPersona, toggleSkill } = props.ai.actions
   const { busy } = props.busyApi
   const { bootstrap, dicts, selected } = props.data
@@ -47,70 +39,47 @@ export function WorkbenchOverlays(props: WorkbenchAssembly): JSX.Element {
   return (
     <>
       {promptModal !== null && (
-        <div className="wb-modal-mask" onClick={cancelPrompt}>
-          <div className="wb-modal" style={{ width: 'min(620px, 94vw)' }} onClick={(e) => e.stopPropagation()}>
-            <h4>补充 AI 提示词</h4>
-            <p>{promptModal.title}：可留空，留空则继续使用原有默认提示词；填写后会在默认提示词末尾追加你的补充要求。</p>
-            <textarea autoFocus value={promptModal.value} onChange={(e) => setPromptModal((prev) => prev === null ? prev : { ...prev, value: e.target.value })} placeholder="输入你想追加给 AI 的补充要求…" />
-            {/**
-              * 角色选择器（D13-B）：与技能选择器**并列**，且都走普通文档流（不遮挡，AX-R07）。
-              * 9 个走共享提示词弹窗的 mode 全部经由这里选择角色。
-              *
-              * 顺序：**角色在前、技能在后**（AX-R07 的判据，也是原实现的顺序）——
-              两个都是普通文档流里的块，谁在前谁在上；角色是"这次以谁的身份"，先定身份再挑工具。
-              */}
-            <PersonaPicker
-              value={promptPersona}
-              onChange={setPromptPersona}
-              disabled={busy}
-              /**
-               * P8 §9.2：角色来源改为**专家目录**（`/experts/catalog` 的 `personas`），
-               * 由专家域 hook 拥有（`pickerPersonas` 已经过了客户端第二道闸门：
-               * 依赖技能不可用的角色不进选择器）。选择器自己**不再拉第二份列表**。
-               */
-              personas={props.experts.pickerPersonas}
-              loading={props.experts.catalogLoading}
-              problem={props.experts.catalogError?.message ?? ''}
-              onRetry={() => void props.experts.actions.refreshCatalog()}
-            />
-            {/**
-              * 技能选择器：与角色选择器并列（都走普通文档流）。
-              *
-              * 抽成 `SkillPicker` 组件之后，**快速录入弹窗挂的是同一个组件** ——
-              * 用户反馈的"快速录入不能选 Skill"就是在这里补上的（2026-10-01）。
-              */}
-            <SkillPicker
-              catalog={skillCatalog}
-              loading={skillsLoading}
-              available={skillsAvailable}
-              problem={skillProblem}
-              selected={selectedSkills}
-              onToggle={toggleSkill}
-              onRetry={() => void loadSkills()}
-              disabled={busy}
-            />
-            {/**
-              * 模型选择器（2026-10-01 补上）：与快速录入**同一个组件**。
-              *
-              * 用户反馈："除了快速录入外，其他调用 AI 的弹框中依旧无法选择 AI 模型。"
-              * 原来它只渲染在快速录入里；现在两个弹窗共用一份实现，
-              * 选择值经 `askUserPrompt()` 的返回值传到 `startAISession`（并在那里对**所有 mode**生效）。
-              */}
+        <Modal
+          title={<><Icon name="sparkles" />{t(promptModal.title)}</>}
+          size="md"
+          className="wb-ai-dialog"
+          onClose={cancelPrompt}
+          footer={<>
+            <button className="wb-btn" onClick={cancelPrompt}>{t('取消')}</button>
+            <button className="wb-btn primary" disabled={busy || promptAttachments.pending > 0} onClick={confirmPrompt}>{t('开始会话')}</button>
+          </>}
+        >
+          <div className="wb-ai-form" onPaste={(event) => {
+            const files = Array.from(event.clipboardData.files)
+            if (files.length > 0) { event.preventDefault(); void promptAttachments.add(files) }
+          }}>
+            {promptModal.taskTitle && <div className="wb-ai-context"><span>{t('当前任务')}</span><strong>{promptModal.taskTitle}</strong></div>}
+            <label className="wb-field wb-ai-request">
+              <span>{t('补充要求')}<span className="wb-field-note">{t('可选')}</span></span>
+              <textarea data-autofocus rows={5} value={promptModal.value}
+                onChange={(event) => setPromptModal((prev) => prev === null ? prev : { ...prev, value: event.target.value })}
+                placeholder={t('补充目标、约束或参考信息')} />
+            </label>
+            <AttachmentPicker attachments={promptAttachments.attachments} pending={promptAttachments.pending}
+              notice={promptAttachments.notice} inputRef={promptAttachments.inputRef} disabled={busy}
+              onAdd={(files) => { void promptAttachments.add(files) }} onRemove={promptAttachments.remove} />
             <ModelPicker
-              runtime={runtime}
-              value={promptModelSelection}
-              onChange={setPromptModelSelection}
-              modalityTable={modelModalityTable}
-              disabled={busy}
-              onError={setError}
+              runtime={runtime} value={promptModelSelection} onChange={setPromptModelSelection}
+              modalityTable={modelModalityTable} disabled={busy} onError={setError}
               onLoaded={() => { void loadModelModalityTable().then(setModelModalityTable) }}
             />
-            <div className="wb-modal-actions">
-              <button className="wb-btn" onClick={cancelPrompt}>取消</button>
-              <button className="wb-btn primary" onClick={confirmPrompt}>开始</button>
-            </div>
+            <details className="wb-ai-options">
+              <summary>{t('角色与技能')}<span className="wb-ai-option-count">{selectedSkills.length > 0 ? t('{n} 项技能', { n: selectedSkills.length }) : t('可选')}</span></summary>
+              <div className="wb-ai-options-body">
+                <PersonaPicker value={promptPersona} onChange={setPromptPersona} disabled={busy}
+                  personas={props.experts.pickerPersonas} loading={props.experts.catalogLoading}
+                  problem={props.experts.catalogError?.message ?? ''} onRetry={() => void props.experts.actions.refreshCatalog()} />
+                <SkillPicker catalog={skillCatalog} loading={skillsLoading} available={skillsAvailable} problem={skillProblem}
+                  selected={selectedSkills} onToggle={toggleSkill} onRetry={() => void loadSkills()} disabled={busy} />
+              </div>
+            </details>
           </div>
-        </div>
+        </Modal>
       )}
       {reminders.length > 0 && reminderModalOpen && (
         <Modal

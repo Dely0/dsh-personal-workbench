@@ -5,7 +5,7 @@
  * 直接 fixed 定位会被裁剪或错位。挂载点由 `overlayMount.ts` 决定：优先宿主 overlay 层
  * （与面板同一层叠上下文，issue #14），不满足条件时退回 document.body。
  */
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { overlayMountContainer } from '../overlayMount.js'
 
@@ -13,6 +13,7 @@ export type ModalSize = 'sm' | 'md' | 'lg' | 'xl'
 
 export interface ModalProps {
   title: ReactNode
+  className?: string
   /** 标题栏右侧的自定义内容（如状态徽标） */
   titleExtra?: ReactNode
   size?: ModalSize
@@ -40,8 +41,9 @@ export interface ModalProps {
 const FOCUSABLE = 'a[href],button:not([disabled]),textarea:not([disabled]),input:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])'
 
 /** 打开弹窗期间锁定页面滚动，并补偿滚动条宽度避免布局抖动。 */
-function useScrollLock(): void {
+function useScrollLock(enabled: boolean): void {
   useEffect(() => {
+    if (!enabled) return
     const body = document.body
     const previousOverflow = body.style.overflow
     const previousPadding = body.style.paddingRight
@@ -52,17 +54,18 @@ function useScrollLock(): void {
       body.style.overflow = previousOverflow
       body.style.paddingRight = previousPadding
     }
-  }, [])
+  }, [enabled])
 }
 
-export function Modal({ title, titleExtra, size = 'md', footer, onClose, closeOnBackdrop = true, children, nonModal = false }: ModalProps): ReactNode {
+export function Modal({ title, className = '', titleExtra, size = 'md', footer, onClose, closeOnBackdrop = true, children, nonModal = false }: ModalProps): ReactNode {
+  const titleId = useId()
   const panelRef = useRef<HTMLDivElement | null>(null)
   const restoreFocusRef = useRef<HTMLElement | null>(null)
   /**
    * 非模态浮卡**不锁滚动、不抢焦点、不铺遮罩** —— 这样才能"弹框在旁边，
    * 我照样能点别处"。滚动锁与焦点陷阱只在模态弹窗下启用。
    */
-  if (!nonModal) useScrollLock()
+  useScrollLock(!nonModal)
 
   useEffect(() => {
     if (nonModal) return
@@ -111,14 +114,15 @@ export function Modal({ title, titleExtra, size = 'md', footer, onClose, closeOn
       onMouseDown={nonModal ? undefined : (event) => { if (closeOnBackdrop && event.target === event.currentTarget) onClose() }}
     >
       <div
-        className={`wb-dialog wb-dialog-${size}`}
+        className={`wb-dialog wb-dialog-${size} ${className}`}
         role="dialog"
+        aria-labelledby={titleId}
         {...(nonModal ? {} : { 'aria-modal': 'true' })}
         tabIndex={-1}
         ref={panelRef}
       >
         <header className="wb-dialog-head">
-          <h3>{title}</h3>
+          <h3 id={titleId}>{title}</h3>
           <div className="wb-dialog-head-extra">{titleExtra}</div>
           <button className="wb-dialog-close" onClick={onClose} aria-label="关闭" title="关闭（Esc）">
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">

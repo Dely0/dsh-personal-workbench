@@ -184,7 +184,7 @@ export function DayPanel(props: DayPanelProps): JSX.Element {
             {readOnly
               ? <span style={{ fontSize: 12, color: '#999' }}>{t('过去日期只读；如需为今天/未来排期，请选择今天或之后的日期。')}</span>
               : <button className="wb-btn primary" disabled={busy} onClick={onSort}><Icon name="sparkles" />{plan !== null ? (isToday ? t('继续编辑今日计划') : t('继续编辑该日计划')) : (isToday ? t('AI 智能排序') : t('AI 智能排序（{day}）', { day }))}</button>}
-            <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary)' }}>{t('AI 会先提交顺序提案，确认后才生效')}</span>
+            <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary)' }}>{t('确认后应用')}</span>
             {/* 候选被截断时必须当场说出来：不给"全量排序"的假印象（需求 §5.1） */}
             {promptInfo.truncated && <span style={{ fontSize: 12, color: '#d9a03f' }} role="status">{promptInfo.notice}</span>}
           </div>

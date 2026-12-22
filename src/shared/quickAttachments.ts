@@ -25,10 +25,18 @@ export const QUICK_IMAGE_MEDIA_TYPES: readonly string[] = ['image/png', 'image/j
 export const QUICK_DOCUMENT_MEDIA_TYPES: readonly string[] = [
   'application/pdf',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'text/plain', 'text/markdown', 'text/csv', 'text/tab-separated-values',
+  'application/json', 'application/xml', 'text/xml', 'application/yaml', 'text/yaml',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-excel',
 ]
 
 /** 支持解析正文的文档扩展名（有些浏览器给不出 MIME）。 */
-export const QUICK_DOCUMENT_EXTENSIONS = /\.(pdf|docx)$/i
+export const QUICK_DOCUMENT_EXTENSIONS = /\.(pdf|docx|md|markdown|txt|csv|tsv|json|jsonl|log|xml|ya?ml|xlsx|xls)$/i
+
+export const QUICK_TEXT_EXTENSIONS = /\.(md|markdown|txt|csv|tsv|json|jsonl|log|xml|ya?ml)$/i
+export const QUICK_SPREADSHEET_EXTENSIONS = /\.(xlsx|xls)$/i
+export const QUICK_ATTACHMENT_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,.pdf,.docx,.md,.markdown,.txt,.csv,.tsv,.json,.jsonl,.log,.xml,.yaml,.yml,.xlsx,.xls'
 
 /**
  * 宿主渲染的"模型不收图"占位文案前缀。

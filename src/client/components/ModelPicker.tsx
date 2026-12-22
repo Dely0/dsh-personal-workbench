@@ -1,19 +1,4 @@
-/**
- * AI 模型选择器（原 `QuickModelPicker`，2026-10-01 抽成独立组件）。
- *
- * ## 为什么抽出来
- *
- * 用户反馈："除了快速录入外，其他调用 AI 的弹框中依旧无法选择 AI 模型。"
- * 它原来定义在 `index.tsx` 里、**只渲染在快速录入弹窗**一处。抽成组件之后：
- * 快速录入与共享提示词弹窗**挂同一个组件**，选择值经 `askUserPrompt()` 的返回值
- * 一路传到 `startAISession` —— 9 个走共享弹窗的 mode 因此也能选模型。
- *
- * ## 逻辑一行没改
- *
- * 组件体与它依赖的模块级辅助（模型目录解析、可读原因、localStorage 读写）
- * **按标记原样搬过来**，行为与搬迁前逐字一致。原文里那些"为什么这么写"的注释一并保留 ——
- * 它们记录的是真事故（浮层被滚动容器裁掉、可用性判定依赖自己要控制的状态）。
- */
+/** 录入与 AI 会话共用的模型和思考强度选择器，目录与可选档位来自宿主。 */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { overlayMountContainer } from '../overlayMount.js'
@@ -33,6 +18,7 @@ import { createSessionHold, type SessionHold } from '../sessionRef.js'
 import { serviceScopeCtx } from '../serviceScope.js'
 import { api } from '../api.js'
 import { Icon } from './Icon.js'
+import { reasoningModel, selectionForModel } from '../modelReasoning.js'
 import type { ModelDirectoryState, PromptContentPart, QuickModelSelection } from '../viewTypes.js'
 
 /** 快速录入模型选择的 localStorage 键（本仓自己的前缀，不与 fork 混用）。 */
@@ -267,11 +253,10 @@ export function ModelPicker({ runtime, value, onChange, modalityTable, disabled,
       if (group.id !== value.provider) continue
       const model = group.models.find((item) => item.id === value.model)
       if (model !== undefined) {
-        const effort = model.reasoning?.efforts.find((item) => item.id === value.reasoningEffort)
-        return effort === undefined ? model.name : `${model.name} · ${effort.name}`
+        return model.name
       }
     }
-    return value.effortLabel === undefined ? value.label : `${value.label} · ${value.effortLabel}`
+    return value.label
   }, [state.groups, value])
   /**
    * 关掉浮层，并把焦点还给触发按钮。
@@ -473,15 +458,8 @@ export function ModelPicker({ runtime, value, onChange, modalityTable, disabled,
     }
   }
   const choose = (group: ModelProviderGroup, model: ModelProviderGroup['models'][number]): void => {
-    const effortId = model.reasoning?.defaultEffort
-    const effort = model.reasoning?.efforts.find((item) => item.id === effortId)
-    onChange({
-      provider: group.id,
-      model: model.id,
-      label: model.name,
-      ...(effortId === undefined || effortId === '' ? {} : { reasoningEffort: effortId }),
-      ...(effort === undefined ? {} : { effortLabel: effort.name }),
-    })
+    const effortId = value?.provider === group.id && value.model === model.id ? value.reasoningEffort ?? '' : model.reasoning?.defaultEffort
+    onChange(selectionForModel(group.id, model, effortId))
     closePicker()
   }
   /** 该模型是否收图（`undefined` = 对照表里没有，不做判断）。 */
@@ -491,8 +469,14 @@ export function ModelPicker({ runtime, value, onChange, modalityTable, disabled,
     const modalities = modalityTable.get(key) ?? null
     return modalities === null ? undefined : modalities.includes('image')
   }
+  const activeModel = reasoningModel(state.groups, value ?? state.current)
+  const efforts = activeModel?.model.reasoning?.efforts ?? []
+  const effortId = value !== null ? value.reasoningEffort ?? '' : state.current?.reasoningEffort ?? activeModel?.model.reasoning?.defaultEffort ?? ''
+  const validEffort = efforts.some((effort) => effort.id === effortId) ? effortId : ''
   return (
-    <div style={{ display: 'flex' }}>
+    <div className="wb-model-controls">
+      <div className="wb-model-field">
+      <span className="wb-control-label">{t('模型')}</span>
       <button
         ref={triggerRef}
         type="button"
@@ -502,10 +486,21 @@ export function ModelPicker({ runtime, value, onChange, modalityTable, disabled,
         onKeyDown={onTriggerKeyDown}
         aria-haspopup="listbox"
         aria-expanded={open}
-        title={t('选择本次 AI 会话使用的模型（快速录入与共享提示词弹窗共用同一份选择）')}
+        title={t('选择模型')}
       >
         <Icon name="model" />{value === null ? t(selectedLabel) : selectedLabel}<span style={{ flex: 'none' }}>{open ? '▲' : '▼'}</span>
       </button>
+      </div>
+      <label className="wb-effort-field">
+        <span className="wb-control-label">{t('思考强度')}</span>
+        <select aria-label={t('思考强度')} disabled={disabled || efforts.length === 0} value={validEffort}
+          onChange={(event) => {
+            if (activeModel) onChange(selectionForModel(activeModel.provider, activeModel.model, event.target.value))
+          }}>
+          <option value="">{efforts.length > 0 ? t('模型默认') : activeModel ? t('不支持调整') : t('先选择模型')}</option>
+          {efforts.map((effort) => <option key={effort.id} value={effort.id}>{effort.name}</option>)}
+        </select>
+      </label>
       {/*
         浮层 **portal 到宿主 overlay 层（拿不到时退回 body）**（不是就地渲染）：
         `.wb-dialog` 有 `overflow: hidden`、`.wb-dialog-body` 有 `overflow: auto`、

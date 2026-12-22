@@ -34,6 +34,7 @@ const promptSource = read('src/client/personaPrompt.ts')
 const librarySource = read('src/personas/library.ts')
 const sharedPersonaSource = read('src/shared/persona.ts')
 const componentSource = read('src/client/components/PersonaPicker.tsx')
+const skillComponentSource = read('src/client/components/SkillPicker.tsx')
 /** D17/P7-2：四段 JSX 搬进 app/ —— 提示词弹窗在 overlays、快速录入弹窗在 dialogs。 */
 const overlaysSource = read('src/client/app/WorkbenchOverlays.tsx')
 const dialogsSource = read('src/client/app/WorkbenchDialogs.tsx')
@@ -140,6 +141,16 @@ test('AX-R07 技能选择器与角色选择器**不遮挡**：角色块无绝对
   assert.doesNotMatch(stripComments(aiHookSource), /withPersonaPromptBlock\([^)]*body/)
 })
 
+test('技能目录默认紧凑显示名称，详细说明可按需展开', () => {
+  const code = stripComments(skillComponentSource)
+  assert.match(code, /className=\{`wb-skill-option/)
+  assert.match(code, /<details className="wb-skill-details">/)
+  assert.match(code, /<summary aria-label=\{t\('查看技能说明'\)\}/)
+  assert.match(code, /skill\.description \|\| t\('（无描述）'\)/)
+  assert.doesNotMatch(code, /wb-skill-desc|wb-skill-foot/)
+  assert.match(stylesSource, /\.wb-skill-details\[open\]\s*\{\s*grid-column:1 \/ -1/)
+})
+
 test('AX-R07 每次打开快速录入都把角色复位成「未指定」（上一次的选择不会静默继承）', () => {
   const code = stripComments(indexSource)
   const openAt = code.indexOf('const openQuickEntry = ')
@@ -216,7 +227,7 @@ test('AX-R08 接线：复用判定吃角色选择，且绑定写在 prompt **之
   const code = stripComments(aiHookSource)
   assert.match(code, /reuseAiSessionId\(mode, text, planAnchor, personaChoice\)/, '复用判定必须拿到用户选择')
   assert.match(code, /if \(reuse\.kind === 'reuse'\)/, '早退只发生在判据说"可以沿用"时')
-  const reuseBlock = code.slice(code.indexOf('const reuse = await reuseAiSessionId'), code.indexOf('const ws = safeService'))
+  const reuseBlock = code.slice(code.indexOf('const reuse = '), code.indexOf('const ws = safeService'))
   assert.match(reuseBlock, /console\.warn\(`\[workbench\] \$\{reuse\.notice\}`\)/, '换角色新建会话必须留下可读告知')
   // 顺序：先 POST bind，再 session.prompt
   const bindAt = code.indexOf("'/api/workbench/personas/bind'")

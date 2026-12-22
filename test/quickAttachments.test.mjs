@@ -376,6 +376,6 @@ test('quickAttachments: 正文按 24000 字符截断并回执 truncated', () => 
   assert.equal(long.truncated, true)
 })
 
-test('quickAttachments: 只支持 PDF/DOCX，其它类型给中文原因', () => {
-  assert.throws(() => extractQuickAttachmentText(Buffer.from('x'), 'a.txt', 'text/plain'), /仅支持 PDF 和 DOCX/)
+test('quickAttachments: 不支持的二进制格式给出中文原因', () => {
+  assert.throws(() => extractQuickAttachmentText(Buffer.from('x'), 'a.zip', 'application/zip'), /支持 PDF、DOCX、Markdown/)
 })

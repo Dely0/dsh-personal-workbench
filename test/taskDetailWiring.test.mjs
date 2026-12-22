@@ -92,8 +92,8 @@ test('D17/P3-2：入口只保留三路分派，空态与详情 JSX 都归 TaskDe
     '入口不再自己判空态（那是详情面板的第一种形态）')
   assert.doesNotMatch(indexSource, /AI 澄清\/咨询\/拆解会跳转到官方会话区/,
     '空态文案不该在入口留副本')
-  assert.match(paneSource, /if \(selected === null\) \{[\s\S]{0,400}?wb-empty[\s\S]{0,400}?AI 澄清\/咨询\/拆解会跳转到官方会话区/,
-    '空态逐字搬进组件')
+  assert.match(paneSource, /if \(selected === null\) \{[\s\S]{0,400}?wb-empty[\s\S]{0,400}?← 从左侧选择一个任务查看详情/,
+    '精简后的空态保留在组件中')
 })
 
 test('D17/P3-2：三个语义动作只有一份实现，「两连 setState」不再出现在调用点', () => {

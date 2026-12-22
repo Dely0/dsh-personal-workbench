@@ -34,10 +34,11 @@
  * loopback-only；失败一律返回**中文原因**。
  */
 import { inflateRawSync, inflateSync } from 'node:zlib'
+import { extractSpreadsheetIsolated } from '../spreadsheet-extraction.js'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { isLoopbackRequest, readJsonBody, writeJson } from '../http.js'
 import {
-  MAX_QUICK_ATTACHMENT_BYTES, QUICK_DOCUMENT_MEDIA_TYPES, QUICK_IMAGE_MEDIA_TYPES,
+  MAX_QUICK_ATTACHMENT_BYTES, QUICK_DOCUMENT_MEDIA_TYPES, QUICK_IMAGE_MEDIA_TYPES, QUICK_TEXT_EXTENSIONS, QUICK_SPREADSHEET_EXTENSIONS,
 } from '../../shared/quickAttachments.js'
 
 export { MAX_QUICK_ATTACHMENT_BYTES, QUICK_DOCUMENT_MEDIA_TYPES, QUICK_IMAGE_MEDIA_TYPES }
@@ -465,7 +466,19 @@ export function extractQuickAttachmentText(buffer: Buffer, name: string, mediaTy
   const lower = name.toLowerCase()
   if (mediaType === DOCX_MEDIA_TYPE || lower.endsWith('.docx')) return extractDocxText(buffer)
   if (mediaType === PDF_MEDIA_TYPE || lower.endsWith('.pdf')) return extractPdfText(buffer)
-  throw new Error('快速录入文档仅支持 PDF 和 DOCX')
+  if (QUICK_TEXT_EXTENSIONS.test(name) || /^(text\/(?:plain|markdown|csv|tab-separated-values|xml|yaml)|application\/(?:json|xml|yaml))(?:;|$)/i.test(mediaType)) {
+    let text: string
+    if (buffer[0] === 0xff && buffer[1] === 0xfe) text = new TextDecoder('utf-16le', { fatal: true }).decode(buffer)
+    else if (buffer[0] === 0xfe && buffer[1] === 0xff) text = new TextDecoder('utf-16be', { fatal: true }).decode(buffer)
+    else {
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(buffer) }
+      catch { text = new TextDecoder('gb18030', { fatal: true }).decode(buffer) }
+    }
+    if (/[\u0000-\u0008\u000e-\u001f]/.test(text)) throw new Error('文件包含二进制内容，无法作为文本读取')
+    if (text.trim() === '') throw new Error('文件中没有可提取的文字')
+    return text
+  }
+  throw new Error('支持 PDF、DOCX、Markdown、文本与 Excel（XLSX/XLS）文件')
 }
 
 /** 归一化换行并按字符上限截断（`truncated` 会回给界面，用户能看出内容不全）。 */
@@ -518,7 +531,11 @@ export function makeQuickAttachmentRoutes(): WebRoute[] {
         const parsed = parseQuickAttachmentRequest(body)
         if (!parsed.ok) return writeJson(res, parsed.status, { error: parsed.error })
         try {
-          const { content, truncated } = truncateQuickAttachmentText(extractQuickAttachmentText(parsed.buffer, parsed.name, parsed.mediaType))
+          const spreadsheet = QUICK_SPREADSHEET_EXTENSIONS.test(parsed.name)
+            || (!QUICK_TEXT_EXTENSIONS.test(parsed.name) && /^(application\/vnd\.ms-excel|application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet)$/.test(parsed.mediaType))
+          const { content, truncated } = spreadsheet
+            ? await extractSpreadsheetIsolated(parsed.buffer)
+            : truncateQuickAttachmentText(extractQuickAttachmentText(parsed.buffer, parsed.name, parsed.mediaType))
           return writeJson(res, 200, { ok: true, name: parsed.name, mediaType: parsed.mediaType, content, truncated, size: parsed.buffer.length })
         } catch (error) {
           return writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })

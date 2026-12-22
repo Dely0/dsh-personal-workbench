@@ -849,12 +849,20 @@ test('quick-attachments：DOCX 抽正文走 HTTP，超限返回 413 中文原因
     assert.equal(bad.status, 400)
     assert.match(bad.body.error, /base64/)
 
-    // 不支持的容器 → 400 + 中文原因
+    // 普通文本通过同一路由解析
     const txt = await request('POST', '/api/workbench/quick-attachments/extract-text', {
       name: 'a.txt', mediaType: 'text/plain', data: Buffer.from('hello').toString('base64'),
     })
-    assert.equal(txt.status, 400)
-    assert.match(txt.body.error, /仅支持 PDF 和 DOCX/)
+    assert.equal(txt.status, 200)
+    assert.equal(txt.body.content, 'hello')
+    assert.equal(txt.body.truncated, false)
+
+    // Windows 可能把 CSV 标为 Excel MIME，按文本扩展名正确解析。
+    const csv = await request('POST', '/api/workbench/quick-attachments/extract-text', {
+      name: 'a.csv', mediaType: 'application/vnd.ms-excel', data: Buffer.from('项目,数量\n需求,4').toString('base64'),
+    })
+    assert.equal(csv.status, 200)
+    assert.match(csv.body.content, /需求,4/)
 
     // 路由不存在 → 404
     const notFound = await request('POST', '/api/workbench/quick-attachments/nope', {})

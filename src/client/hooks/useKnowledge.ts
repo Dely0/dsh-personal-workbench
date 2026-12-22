@@ -128,7 +128,7 @@ export type StartAISessionFn = (
   previousSessions?: Array<Record<string, unknown>>,
   docContext?: { fileLink: string; content: string; name?: string; truncated?: boolean },
   workspaceOverride?: string,
-  clarifyOptions?: { attachments?: readonly QuickAttachmentDraft[]; followFolder?: boolean; persona?: PersonaSelection },
+  clarifyOptions?: { taskTitle?: string; includeSubtasks?: boolean; attachments?: readonly QuickAttachmentDraft[]; followFolder?: boolean; persona?: PersonaSelection },
 ) => Promise<void>
 
 export interface UseKnowledgeInput {

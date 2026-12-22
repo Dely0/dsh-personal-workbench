@@ -82,8 +82,8 @@ const MUTATIONS = [
   {
     name: 'M6 在用户交互路径里补一句"跟随任务工作区"的写入（换个入口重新引入污染）',
     file: QUICK_HOOK,
-    from: /    setQuickWorkspace\(path\)\n/,
-    to: "    setQuickWorkspace(selected?.task.effectiveWorkspacePath ?? path)\n",
+    from: /    setQuickWorkspace\(path\)(\r?\n)/,
+    to: '    setQuickWorkspace(selected?.task.effectiveWorkspacePath ?? path)$1',
     expect: 'setQuickWorkspace 的实参只允许是判定结果或用户交互',
   },
   {

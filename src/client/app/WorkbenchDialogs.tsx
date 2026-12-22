@@ -16,8 +16,9 @@ import { ModelPicker } from '../components/ModelPicker.js'
 import { PersonaPicker } from '../components/PersonaPicker.js'
 import { SkillPicker } from '../components/SkillPicker.js'
 import { WorkspacePicker } from '../components/WorkspacePicker.js'
+import { QuickIntakeComposer } from '../components/QuickIntakeComposer.js'
 import { draftKindLabel, fmtTime } from '../format.js'
-import { MAX_QUICK_DOCUMENTS, MAX_QUICK_IMAGES, isQuickImageDraft } from '../quickAttachments.js'
+import { AttachmentPicker } from '../components/AttachmentPicker.js'
 import { quickWorkspaceSourceLabel, shouldRememberQuickWorkspace } from '../quickWorkspaceDefault.js'
 import { TaskCreateModal, TaskEditModal } from '../views/TaskFormModal.js'
 import { useI18n } from '../i18n.js'
@@ -37,8 +38,8 @@ export function WorkbenchDialogs(props: WorkbenchAssembly): JSX.Element {
   const { pushToast, setError } = props.feedback.actions
   const { editDraft, formWorkspace } = props.forms
   const { settings } = props.prefs
-  const { quickAttachmentNotice, quickAttachments, quickFollowFolder, quickImageInputRef, quickText, quickWorkspace, quickWorkspaceSource, quickWorkspaceTouched, showQuick } = props.quick
-  const { addQuickAttachments, cancelIntake, closeIntake, forgetQuickWorkspace, overrideWorkspace, rememberQuickWorkspace, removeQuickAttachment, setQuickFollowFolder, setQuickText } = props.quick.actions
+  const { quickAttachmentNotice, quickAttachments, quickAttachmentsPending, quickFollowFolder, quickImageInputRef, quickIncludeSubtasks, quickText, quickTitle, quickWorkspace, quickWorkspaceSource, quickWorkspaceTouched, showQuick } = props.quick
+  const { addQuickAttachments, cancelIntake, forgetQuickWorkspace, overrideWorkspace, rememberQuickWorkspace, removeQuickAttachment, setQuickFollowFolder, setQuickIncludeSubtasks, setQuickText, setQuickTitle } = props.quick.actions
   const { reminders } = props.remindersApi
   const { ackReminder } = props.remindersApi.actions
   const { applyWorkspaceDir, forms, loadModelModalityTable, openDirPicker, pendingCount, reparentCandidates, runtime, saveEditDraft, workspaceChoices } = props
@@ -46,16 +47,16 @@ export function WorkbenchDialogs(props: WorkbenchAssembly): JSX.Element {
     <>
       {showQuick && (
         <Modal
-          title={<><Icon name="sparkles" />{t('快速录入')}</>}
+          title={<><Icon name="sparkles" />{t('智能录入')}</>}
           size="md"
-          onClose={closeIntake}
+          className="wb-ai-dialog"
+          onClose={cancelIntake}
           footer={(
             <>
-              <span className="wb-foot-note">{t('会跳转到官方会话区，由 AI 澄清后生成任务草稿')}</span>
               <button className="wb-btn" onClick={cancelIntake}>{t('取消')}</button>
               <button
                 className="wb-btn primary"
-                disabled={busy || (quickText.trim() === '' && quickAttachments.length === 0)}
+                disabled={busy || quickAttachmentsPending > 0 || (quickTitle.trim() === '' && quickText.trim() === '' && quickAttachments.length === 0)}
                 onClick={() => {
                   /**
                    * 工作区选择随会话一起带下去。
@@ -71,6 +72,8 @@ export function WorkbenchDialogs(props: WorkbenchAssembly): JSX.Element {
                   const chosen = quickWorkspace.trim()
                   if (shouldRememberQuickWorkspace(quickWorkspaceTouched, chosen)) void rememberQuickWorkspace(chosen)
                   void startAISession('clarify', null, quickText, [], undefined, chosen, {
+                    taskTitle: quickTitle,
+                    includeSubtasks: quickIncludeSubtasks,
                     attachments: quickAttachments,
                     followFolder: quickFollowFolder,
                     /** 角色选择随会话一起带下去（澄清 mode 的角色入口就在这里）。 */
@@ -78,91 +81,48 @@ export function WorkbenchDialogs(props: WorkbenchAssembly): JSX.Element {
                   })
                 }}
               >
-                {t('创建澄清会话')}
+                {t('开始 AI 澄清')}
               </button>
             </>
           )}
         >
-          <label className="wb-field">
-            <span>{t('一句话描述任务')}</span>
-            <textarea
-              autoFocus
-              rows={3}
-              value={quickText}
-              onChange={(e) => setQuickText(e.target.value)}
-              onPaste={(e) => {
-                const files = Array.from(e.clipboardData.files)
-                if (files.length > 0) {
-                  e.preventDefault()
-                  addQuickAttachments(files)
-                }
-              }}
-              placeholder={t('一句话描述任务，例如：周五 10:30 接待重要客户；也可以粘贴或拖入图片、PDF、DOCX')}
-            />
-          </label>
-
-          {/* ---------------- 附件（v1.15.1） ----------------
-              拖入/粘贴/选择三种入口都走 addQuickAttachments；
-              不收的文件会在下面用 `wb-quick-attach-note` 给出**逐条中文原因**（不静默丢弃）。 */}
-          <div
-            className="wb-field"
-            onDragOver={(e) => { if (Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault() }}
-            onDrop={(e) => {
-              const files = Array.from(e.dataTransfer.files)
-              if (files.length === 0) return
-              e.preventDefault()
-              addQuickAttachments(files)
+          <QuickIntakeComposer
+            title={quickTitle}
+            description={quickText}
+            includeSubtasks={quickIncludeSubtasks}
+            onTitleChange={setQuickTitle}
+            onDescriptionChange={setQuickText}
+            onIncludeSubtasksChange={setQuickIncludeSubtasks}
+            onPasteAttachments={(event) => {
+              const files = Array.from(event.clipboardData.files)
+              if (files.length > 0) {
+                event.preventDefault()
+                addQuickAttachments(files)
+              }
             }}
-          >
-            <span>
-              {t('附件')}
-              <span className="wb-field-note">
-                {t('图片最多 {images} 张 · PDF/DOCX 最多 {documents} 份 · 单份 ≤ 5MB', { images: MAX_QUICK_IMAGES, documents: MAX_QUICK_DOCUMENTS })}
-              </span>
-            </span>
-            {quickAttachments.length > 0 && (
-              <div className="wb-quick-attach-rail" aria-label={t('快速录入附件')}>
-                {quickAttachments.map((item) => (
-                  <div className="wb-quick-attach-item" key={item.id} title={isQuickImageDraft(item) ? (item.file.name || t('图片')) : item.name}>
-                    {isQuickImageDraft(item)
-                      ? <img src={item.previewUrl} alt={item.file.name || t('图片')} />
-                      : <Icon name="file" size={18} />}
-                    <span className="wb-quick-attach-name">
-                      {isQuickImageDraft(item) ? (item.file.name || t('图片')) : `${item.name}${item.truncated ? t('（已截断）') : ''}`}
-                    </span>
-                    <button type="button" className="wb-quick-attach-remove" onClick={() => removeQuickAttachment(item.id)} aria-label={t('移除附件')}>×</button>
-                  </div>
-                ))}
-              </div>
-            )}
-            {quickAttachmentNotice !== null && <div className="wb-quick-attach-note">{quickAttachmentNotice}</div>}
-            <div className="wb-quick-actions">
-              <input
-                ref={quickImageInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.docx"
-                multiple
-                hidden
-                onChange={(e) => {
-                  if (e.currentTarget.files !== null) addQuickAttachments(Array.from(e.currentTarget.files))
-                  e.currentTarget.value = ''
-                }}
-              />
-              <button type="button" className="wb-btn" disabled={busy} onClick={() => quickImageInputRef.current?.click()}>
-                <Icon name="image" />{t('添加附件')}
-              </button>
-              <ModelPicker
-                runtime={runtime}
-                value={quickModelSelection}
-                onChange={setQuickModelSelection}
-                modalityTable={modelModalityTable}
-                disabled={busy}
-                onError={setError}
-                onLoaded={() => { void loadModelModalityTable().then(setModelModalityTable) }}
-              />
-            </div>
-          </div>
+          />
 
+          <AttachmentPicker
+            attachments={quickAttachments}
+            pending={quickAttachmentsPending}
+            notice={quickAttachmentNotice}
+            inputRef={quickImageInputRef}
+            disabled={busy}
+            onAdd={addQuickAttachments}
+            onRemove={removeQuickAttachment}
+          />
+          <ModelPicker
+            runtime={runtime}
+            value={quickModelSelection}
+            onChange={setQuickModelSelection}
+            modalityTable={modelModalityTable}
+            disabled={busy}
+            onError={setError}
+            onLoaded={() => { void loadModelModalityTable().then(setModelModalityTable) }}
+          />
+          <details className="wb-ai-options">
+            <summary>{t('工作区与资料夹')}</summary>
+            <div className="wb-ai-options-body">
           {/* ---------------- 工作区选择（v1.14.0；2026-10-01 上移到技能/角色之前） ----------------
               说明文字一律用 <div className="wb-hint"> 而不是 <p>/<label>：
               `.wb-hint` 自带 margin，而 `.wb-field` 的标签是 display:block、
@@ -205,7 +165,7 @@ export function WorkbenchDialogs(props: WorkbenchAssembly): JSX.Element {
                 checked={quickFollowFolder}
                 onChange={(e) => setQuickFollowFolder(e.target.checked)}
               />
-              <span>{t('在该工作区下建任务资料夹（<任务ID>-<标题片段>；不勾 = 直接用它本身）')}</span>
+              <span>{t('为任务创建独立资料夹')}</span>
             </label>
           )}
           {/**
@@ -217,21 +177,11 @@ export function WorkbenchDialogs(props: WorkbenchAssembly): JSX.Element {
             *   · 澄清轮数：弹窗按钮文案与澄清流程本身已经说明，不必事前占高度。
             */}
 
-          {/* ---------------- 技能选择（2026-10-01 补上） ----------------
-              用户反馈："快速录入弹框页面无法选择 SKill。"
-              与共享提示词弹窗**同一个组件、同一份 selectedSkills**，所以这里选的技能
-              会真的进提示词（`startAISession` 的 clarify 分支读的就是 selectedSkills）。 */}
-          <SkillPicker
-            catalog={skillCatalog}
-            loading={skillsLoading}
-            available={skillsAvailable}
-            problem={skillProblem}
-            selected={selectedSkills}
-            onToggle={toggleSkill}
-            onRetry={() => void loadSkills()}
-            disabled={busy}
-          />
-
+            </div>
+          </details>
+          <details className="wb-ai-options">
+            <summary>{t('角色与技能')}<span className="wb-ai-option-count">{selectedSkills.length > 0 ? t('{n} 项技能', { n: selectedSkills.length }) : t('可选')}</span></summary>
+            <div className="wb-ai-options-body">
           {/* ---------------- 角色选择（D13-B） ----------------
               与共享提示词弹窗**同一个组件、同一套选择逻辑**（需求 §6.3）。
               这样 10 个 mode 都有角色入口：9 个走提示词弹窗，澄清走这里（快速录入）。 */}
@@ -248,6 +198,24 @@ export function WorkbenchDialogs(props: WorkbenchAssembly): JSX.Element {
             problem={props.experts.catalogError?.message ?? ''}
             onRetry={() => void props.experts.actions.refreshCatalog()}
           />
+          {/* ---------------- 技能选择（2026-10-01 补上） ----------------
+              用户反馈："快速录入弹框页面无法选择 SKill。"
+              与共享提示词弹窗**同一个组件、同一份 selectedSkills**，所以这里选的技能
+              会真的进提示词（`startAISession` 的 clarify 分支读的就是 selectedSkills）。 */}
+          <SkillPicker
+            catalog={skillCatalog}
+            loading={skillsLoading}
+            available={skillsAvailable}
+            problem={skillProblem}
+            selected={selectedSkills}
+            onToggle={toggleSkill}
+            onRetry={() => void loadSkills()}
+            disabled={busy}
+          />
+
+            </div>
+          </details>
+
 
           {/* ---------------- 工作区选择已上移到技能选择之前（2026-10-01） ----------------
               用户要求把「AI 会话工作区」这一组挪到技能/角色上面，所以这里不再重复渲染。

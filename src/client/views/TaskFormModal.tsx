@@ -85,7 +85,6 @@ export function TaskCreateModal({
             <input name="allDay" type="checkbox" />
             {t('全天任务')}
           </span>
-          <span style={{ fontSize: 11, color: 'var(--dsw-alias-label-secondary)' }}>{t('只影响显示与重复锚点，不改变容量计算')}</span>
         </label>
         {/**
           * 批次2 #2：与快速录入、编辑任务**同一个组件**（两种选法：已有工作区下拉 + 浏览文件夹）。
@@ -127,7 +126,7 @@ export type TaskEditModalProps = {
   /** 改草稿的若干字段（原 12 处内联 null-safe 展开的唯一实现，在 `useTaskForms`）。 */
   onPatchDraft: (patch: Partial<TaskEditDraft>) => void
   dictOf: (kind: string) => Dict[]
-  /** 「耗时」输入框 placeholder 与提示行里的默认值。 */
+  /** 「耗时」输入框 placeholder 里的默认值。 */
   defaultEstimateMinutes: number
   /** 工作区 placeholder（继承 / 默认）。 */
   defaultWorkspace: string
@@ -175,16 +174,12 @@ export function TaskEditModal({
             <input type="checkbox" checked={draft.allDay} onChange={(e) => onPatchDraft({ allDay: e.target.checked })} />
             {t('全天任务')}
           </span>
-          <span style={{ fontSize: 11, color: 'var(--dsw-alias-label-secondary)' }}>{t('只影响显示与重复锚点，不改变容量计算')}</span>
         </label>
-        <p className="wb-hint" style={{ gridColumn: '1 / -1', margin: '0 0 4px' }}>
-          {t('耗时改完立即影响今日容量的「已排」；留空 = 按默认 {n} 分钟计入。', { n: defaultEstimateMinutes })}
-        </p>
         <div className="full">
           <WorkspacePicker
             value={draft.workspacePath}
             touched={false}
-            sourceLabel={t('留空 = 继承父任务，父任务也没有才用默认')}
+            sourceLabel={t('留空则继承父任务或默认工作区')}
             candidates={workspaceChoices}
             disabled={busy}
             placeholder={defaultWorkspace || t('默认工作区未设置')}
@@ -195,7 +190,7 @@ export function TaskEditModal({
         <label className="full">{t('描述（Markdown）')}<textarea rows={6} value={draft.description} onChange={(e) => onPatchDraft({ description: e.target.value })} /></label>
         {/* ---------------- 改父任务（v1.14.0） ---------------- */}
         <label className="full">
-          {t('父任务')}
+          {t('父任务')}<span className="wb-field-note">{t('后代随同移动')}</span>
           <select
             value={draft.parentId}
             onChange={(e) => onPatchDraft({ parentId: e.target.value })}
@@ -208,9 +203,6 @@ export function TaskEditModal({
             ))}
           </select>
         </label>
-        <p className="wb-hint" style={{ gridColumn: '1 / -1', margin: '0 0 4px' }}>
-          {t('移动子树：后代跟随一起移动。候选里不列出自身与自身后代（会形成环）；服务端另有独立防环校验，失败会给出可读原因。移动会写入任务详情的「记录」页签。')}
-        </p>
       </div>
     </Modal>
   )

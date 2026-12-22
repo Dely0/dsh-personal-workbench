@@ -72,4 +72,24 @@ const clientConfig: UserConfig = {
   },
 }
 
-export default [clientConfig]
+// DSH blocks URL dependencies below the installed plugin. Bundle the pinned
+// SheetJS build here so consumer installs only need registry dependencies.
+// Keep the tsc worker entry and its relative spreadsheet-text.js import intact.
+const spreadsheetConfig: UserConfig = {
+  name: `${ID}/spreadsheet`,
+  entry: { 'spreadsheet-text': 'src/api/spreadsheet-text.ts' },
+  outDir: 'lib/api',
+  format: 'esm',
+  platform: 'node',
+  dts: false,
+  minify: true,
+  sourcemap: false,
+  clean: false,
+  deps: { alwaysBundle: ['xlsx'], onlyBundle: ['xlsx'] },
+  outputOptions: {
+    entryFileNames: 'spreadsheet-text.js',
+    banner: '/*! SheetJS CE 0.20.3, Copyright (C) 2013-present SheetJS. Apache-2.0. See LICENSE-SheetJS. */',
+  },
+}
+
+export default [clientConfig, spreadsheetConfig]

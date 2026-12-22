@@ -104,18 +104,25 @@ export function SkillPicker({
             {!loading && visible.map((skill) => {
               const checked = selected.includes(skill.name)
               return (
-                <label key={skill.name} className={`wb-skill-item${checked ? ' on' : ''}`} title={skill.whenToUse ?? skill.description}>
-                  <input type="checkbox" checked={checked} disabled={disabled} onChange={() => onToggle(skill.name)} />
-                  <span className="wb-skill-body">
+                <div key={skill.name} className={`wb-skill-option${checked ? ' on' : ''}`}>
+                  <label className="wb-skill-item">
+                    <input type="checkbox" checked={checked} disabled={disabled} onChange={() => onToggle(skill.name)} />
                     <span className="wb-skill-name">{skill.name}</span>
-                    <span className="wb-skill-desc">{skill.description || t('（无描述）')}</span>
-                  </span>
-                  <span className="wb-skill-provider">{skill.provider}</span>
-                </label>
+                    <span className="wb-skill-provider">{skill.provider}</span>
+                  </label>
+                  <details className="wb-skill-details">
+                    <summary aria-label={t('查看技能说明')} title={t('查看技能说明')}>i</summary>
+                    <div className="wb-skill-detail-content">
+                      <div>{skill.description || t('（无描述）')}</div>
+                      {skill.whenToUse && skill.whenToUse !== skill.description && (
+                        <div className="wb-skill-detail-use"><strong>{t('适用场景')}</strong> {skill.whenToUse}</div>
+                      )}
+                    </div>
+                  </details>
+                </div>
               )
             })}
           </div>
-          <div className="wb-skill-foot">{t('选中后会在提示词开头注入"请加载这些技能"的指令，技能正文由 AI 按需加载。')}</div>
         </>
       )}
     </div>

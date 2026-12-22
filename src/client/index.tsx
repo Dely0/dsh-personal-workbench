@@ -133,9 +133,7 @@ function WorkbenchApp({ runtime, closePanel }: { runtime: WorkbenchRuntime; clos
   const detail = useTaskDetailModel()
   const { sessionPickerRole, sessionPickerQuery } = detail
   const { setSessionPickerBusy, resetDetailView, closeSessionPicker } = detail.actions
-  // 快速录入域（D17/P6-2）：8 项 state（`showQuick` / `quickText` / `quickWorkspace` /
-  // `quickWorkspaceTouched` / `quickWorkspaceSource` / `quickFollowFolder` / `quickAttachments` /
-  // `quickAttachmentNotice`）、两个 ref（`quickImageInputRef` 与附件镜像 ref）、
+  // 快速录入域（D17/P6-2）：标题、需求、子任务选项、工作区、附件等 state 与两个 ref、
   // 两个内部写入点与 7 个动作已收进 hooks/useWorkbenchQuickIntake.ts。
   // 四条不许动的语义（预填值只由偏好+系统配置决定 / 只有用户动过才记进最近 / 不收的附件要说原因 /
   // ref 与 state 的一致性靠构造保证）随原注释一起搬进了 hook 文件头。

@@ -37,6 +37,7 @@
  */
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { api } from '../api.js'
+import { useAIAttachments } from './useAIAttachments.js'
 import { localDateString } from '../format.js'
 import {
   INHERIT_PERSONA, decidePersonaReuse, personaIdToBind,
@@ -47,7 +48,7 @@ import { withSkillPromptBlock } from '../skillPrompt.js'
 import { newTaskId, quickImageToPromptPart } from '../intakeHelpers.js'
 import { readQuickModelSelection, writeQuickModelSelection } from '../components/ModelPicker.js'
 import {
-  buildQuickIntakePrompt, isQuickImageDraft,
+  buildQuickIntakePrompt, isQuickImageDraft, withAttachmentContext,
   type QuickAttachmentDraft, type QuickDocumentDraft,
 } from '../quickAttachments.js'
 import {
@@ -77,6 +78,9 @@ import type {
   Task, WorkbenchRuntime,
 } from '../viewTypes.js'
 
+type PromptInput = { text: string; skills: string[]; persona: PersonaSelection; modelSelection: QuickModelSelection | null; modelChanged: boolean; attachments: readonly QuickAttachmentDraft[] }
+type PromptModalState = { title: string; value: string; taskTitle?: string }
+
 /** `startAISession` 的签名（与 `useKnowledge.ts#StartAISessionFn` 结构一致，靠结构化赋值对接）。 */
 export type StartAISessionAction = (
   mode: 'clarify' | 'consult' | 'breakdown' | 'execute' | 'review' | 'plan' | 'report' | 'idea_association' | 'idea_brainstorm' | 'knowledge_doc',
@@ -85,7 +89,7 @@ export type StartAISessionAction = (
   previousSessions?: Array<Record<string, unknown>>,
   docContext?: { fileLink: string; content: string; name?: string; truncated?: boolean },
   workspaceOverride?: string,
-  clarifyOptions?: { attachments?: readonly QuickAttachmentDraft[]; followFolder?: boolean; persona?: PersonaSelection },
+  clarifyOptions?: { taskTitle?: string; includeSubtasks?: boolean; attachments?: readonly QuickAttachmentDraft[]; followFolder?: boolean; persona?: PersonaSelection },
 ) => Promise<void>
 
 export interface UseWorkbenchAISessionsInput {
@@ -125,7 +129,7 @@ export interface UseWorkbenchAISessionsActions {
   setPromptModelSelection: (selection: QuickModelSelection | null) => void
   setModelModalityTable: Dispatch<SetStateAction<ReadonlyMap<string, readonly string[] | null>>>
   /** 共享提示词弹窗的输入内容（`ModelPicker` 的受控值）。 */
-  setPromptModal: Dispatch<SetStateAction<{ title: string; value: string } | null>>
+  setPromptModal: Dispatch<SetStateAction<PromptModalState | null>>
   setPromptPersona: Dispatch<SetStateAction<PersonaSelection>>
   setQuickPersona: Dispatch<SetStateAction<PersonaSelection>>
   /** 技能目录装载（`useCallback(…, [])`：三处 `onRetry` 与两个弹窗打开时共用同一份身份）。 */
@@ -145,7 +149,7 @@ export interface UseWorkbenchAISessionsActions {
 export interface UseWorkbenchAISessionsResult {
   quickModelSelection: QuickModelSelection | null
   modelModalityTable: ReadonlyMap<string, readonly string[] | null>
-  promptModal: { title: string; value: string } | null
+  promptModal: PromptModalState | null
   skillCatalog: SkillSummary[]
   skillsAvailable: boolean
   skillsLoading: boolean
@@ -155,6 +159,7 @@ export interface UseWorkbenchAISessionsResult {
   promptPersona: PersonaSelection
   quickPersona: PersonaSelection
   promptModelSelection: QuickModelSelection | null
+  promptAttachments: ReturnType<typeof useAIAttachments>
   actions: UseWorkbenchAISessionsActions
 }
 
@@ -190,8 +195,10 @@ export function useWorkbenchAISessions(input: UseWorkbenchAISessionsInput): UseW
    */
   const [modelModalityTable, setModelModalityTable] = useState<ReadonlyMap<string, readonly string[] | null>>(() => new Map())
 
-  const [promptModal, setPromptModal] = useState<{ title: string; value: string } | null>(null)
-  const promptResolveRef = useRef<((value: { text: string; skills: string[]; persona: PersonaSelection } | null) => void) | null>(null)
+  const promptAttachments = useAIAttachments()
+  const initialPromptModel = useRef<QuickModelSelection | null>(null)
+  const [promptModal, setPromptModal] = useState<PromptModalState | null>(null)
+  const promptResolveRef = useRef<((value: PromptInput | null) => void) | null>(null)
   // AI 会话前的 Skill 选择器：列表来自宿主 skills 注册表（未安装时 available=false，选择器隐藏）
   const [skillCatalog, setSkillCatalog] = useState<SkillSummary[]>([])
   const [skillsAvailable, setSkillsAvailable] = useState(false)
@@ -275,24 +282,31 @@ export function useWorkbenchAISessions(input: UseWorkbenchAISessionsInput): UseW
    * 于是"没动选择器"与"明确选了无角色"在**类型上**就是两件事 ——
    * 复用分流（`decidePersonaReuse`）与"是否新建会话"全靠这个区分（AX-R08）。
    */
-  const askUserPrompt = (title: string): Promise<{ text: string; skills: string[]; persona: PersonaSelection } | null> => new Promise((resolve) => {
+  const askUserPrompt = (title: string, taskTitle?: string): Promise<PromptInput | null> => new Promise((resolve) => {
     promptResolveRef.current = resolve
-    setPromptModal({ title, value: '' })
+    promptAttachments.clear()
+    const selection = readQuickModelSelection()
+    initialPromptModel.current = selection
+    setPromptModelSelection(selection)
+    setPromptModal({ title, value: '', taskTitle })
     setSkillQuery('')
     setSelectedSkills([])
     setPromptPersona(INHERIT_PERSONA)
     void loadSkills()
   })
   const confirmPrompt = (): void => {
+    if (promptAttachments.pending > 0) return
     const resolve = promptResolveRef.current
     promptResolveRef.current = null
     const value = promptModal?.value ?? ''
     const skills = [...selectedSkills]
     const persona = promptPersona
     setPromptModal(null)
-    resolve?.({ text: value, skills, persona })
+    const modelChanged = JSON.stringify(initialPromptModel.current) !== JSON.stringify(promptModelSelection)
+    resolve?.({ text: value, skills, persona, modelSelection: promptModelSelection, modelChanged, attachments: [...promptAttachments.attachments] })
   }
   const cancelPrompt = (): void => {
+    promptAttachments.clear()
     const resolve = promptResolveRef.current
     promptResolveRef.current = null
     setPromptModal(null)
@@ -303,7 +317,7 @@ export function useWorkbenchAISessions(input: UseWorkbenchAISessionsInput): UseW
   }
   const AI_PROMPT_LABELS: Record<string, string> = {
     plan: 'AI 智能排序 / 今日计划',
-    consult: 'AI 咨询',
+    consult: 'AI 协助',
     breakdown: 'AI 拆解',
     execute: 'AI 执行',
     review: 'AI 复盘',
@@ -339,12 +353,13 @@ export function useWorkbenchAISessions(input: UseWorkbenchAISessionsInput): UseW
    * 不传则行为与改动前完全一致（零回归）。
    *
    * `clarifyOptions`（v1.15.1）只服务于澄清流程：
-   * 图片/文档附件，以及"用户选了目录、还勾了建任务资料夹"这一种组合 ——
+   * 标题、是否附带子任务建议、图片/文档附件，以及"用户选了目录、还勾了建任务资料夹"这一种组合 ——
    * 资料夹名由 `startAISession` 用**预留的任务 ID** 现算（调用方拿不到那个 ID）。
    */
-  const startAISession = async (mode: 'clarify' | 'consult' | 'breakdown' | 'execute' | 'review' | 'plan' | 'report' | 'idea_association' | 'idea_brainstorm' | 'knowledge_doc', task: Task | null, text: string, previousSessions: Array<Record<string, unknown>> = [], docContext?: { fileLink: string; content: string; name?: string; truncated?: boolean }, workspaceOverride?: string, clarifyOptions: { attachments?: readonly QuickAttachmentDraft[]; followFolder?: boolean; persona?: PersonaSelection } = {}): Promise<void> => {
-    const attachments = clarifyOptions.attachments ?? []
-    if (mode === 'clarify' && text.trim() === '' && attachments.length === 0) return
+  const startAISession = async (mode: 'clarify' | 'consult' | 'breakdown' | 'execute' | 'review' | 'plan' | 'report' | 'idea_association' | 'idea_brainstorm' | 'knowledge_doc', task: Task | null, text: string, previousSessions: Array<Record<string, unknown>> = [], docContext?: { fileLink: string; content: string; name?: string; truncated?: boolean }, workspaceOverride?: string, clarifyOptions: { taskTitle?: string; includeSubtasks?: boolean; attachments?: readonly QuickAttachmentDraft[]; followFolder?: boolean; persona?: PersonaSelection } = {}): Promise<void> => {
+    const clarifyAttachments = clarifyOptions.attachments ?? []
+    const clarifyTitle = clarifyOptions.taskTitle?.trim() ?? ''
+    if (mode === 'clarify' && clarifyTitle === '' && text.trim() === '' && clarifyAttachments.length === 0) return
     /**
      * 澄清会话由自然语言快速录入直接触发，不弹提示词弹窗；但**角色选择照旧有**：
      * 快速录入弹窗里有同一个 `PersonaPicker`，选择经 `clarifyOptions.persona` 传进来
@@ -362,9 +377,11 @@ export function useWorkbenchAISessions(input: UseWorkbenchAISessionsInput): UseW
      * 但**选择结果 `selectedSkills` 是同一份 state** —— 所以这里直接读它。
      */
     const promptInput = mode === 'clarify'
-      ? { text: '', skills: [...selectedSkills], persona: clarifyOptions.persona ?? INHERIT_PERSONA }
-      : await askUserPrompt(AI_PROMPT_LABELS[mode] ?? 'AI 会话')
+      ? { text: '', skills: [...selectedSkills], persona: clarifyOptions.persona ?? INHERIT_PERSONA, modelSelection: quickModelSelection, modelChanged: false, attachments: clarifyAttachments }
+      : await askUserPrompt(AI_PROMPT_LABELS[mode] ?? 'AI 会话', task?.title)
     if (promptInput === null) return
+    const attachments = promptInput.attachments
+    const modelSelection = promptInput.modelSelection
     const customPrompt = promptInput.text
     const skillNames = promptInput.skills
     const personaChoice = promptInput.persona ?? INHERIT_PERSONA
@@ -389,7 +406,9 @@ export function useWorkbenchAISessions(input: UseWorkbenchAISessionsInput): UseW
        * 这里必须**不复用**而是新建会话 —— 旧实现无条件早退，会把用户的选择整个吞掉。
        * 复用路径**不 acquire 会话引用**（复用的是已存在的会话，不新建 scope）。
        */
-      const reuse = await reuseAiSessionId(mode, text, planAnchor, personaChoice)
+      const reuse = attachments.length > 0 || customPrompt.trim() !== '' || skillNames.length > 0 || promptInput.modelChanged
+        ? { kind: 'new' as const, notice: '' }
+        : await reuseAiSessionId(mode, text, planAnchor, personaChoice)
       if (reuse.kind === 'reuse') {
         // 先开会话再关面板（关面板会卸载本面板的 React 树，顺序反了就"点了没反应"）
         openSessionInPanel(reuse.sessionId)
@@ -444,7 +463,7 @@ export function useWorkbenchAISessions(input: UseWorkbenchAISessionsInput): UseW
           ? (clarifyOptions.followFolder === true ? explicitWorkspace : '')
           : (settings.defaultWorkspace !== '' && settings.autoCreateTypeFolders ? settings.defaultWorkspace : '')
         if (root !== '' && reservedTaskId !== '') {
-          taskFolderRelative = taskWorkspaceFolderName(reservedTaskId, clarifyText)
+          taskFolderRelative = taskWorkspaceFolderName(reservedTaskId, clarifyTitle || clarifyText)
           const raw = joinPath(root, taskFolderRelative, pathSep)
           taskFolderPath = isWsl ? normalizeWindowsPathToWsl(raw) : raw
         }
@@ -596,7 +615,6 @@ export function useWorkbenchAISessions(input: UseWorkbenchAISessionsInput): UseW
        * 于是给 9 个走共享提示词弹窗的 mode 补上模型选择器也**不会生效**（选了被静默忽略，
        * 比"没有下拉框"更糟）。现在所有 mode 都走同一条应用路径。
        */
-      const modelSelection = mode === 'clarify' ? quickModelSelection : promptModelSelection
       let selectionApplication: SelectionApplication = { kind: 'follow-default', notice: '' }
       {
         const outcome = resolveModelDirectoryOutcomeFor(runtime, id)
@@ -631,7 +649,7 @@ export function useWorkbenchAISessions(input: UseWorkbenchAISessionsInput): UseW
        * 模型名，照旧拿它去判会得到"这个模型不收图"的假告警（或漏掉真告警）。
        */
       const imageDrafts = attachments.filter(isQuickImageDraft)
-      if (mode === 'clarify' && imageDrafts.length > 0) {
+      if (imageDrafts.length > 0) {
         const outcome = resolveModelDirectoryOutcomeFor(runtime, id)
         /**
          * 每次带图发送都**现拉一次**对照表：它只有几十行、来自宿主内存里的配置，
@@ -644,7 +662,7 @@ export function useWorkbenchAISessions(input: UseWorkbenchAISessionsInput): UseW
         const verdict = evaluateImageSupport(await loadModelModalityTable(), chosen?.provider ?? '', chosen?.model ?? '')
         if (verdict.kind === 'rejected') throw new Error(verdict.reason)
       }
-      const imageParts: PromptContentPart[] = mode === 'clarify' && imageDrafts.length > 0
+      const imageParts: PromptContentPart[] = imageDrafts.length > 0
         ? await Promise.all(imageDrafts.map(quickImageToPromptPart))
         : []
       /**
@@ -657,7 +675,7 @@ export function useWorkbenchAISessions(input: UseWorkbenchAISessionsInput): UseW
        * （列表只在选择器里读过），而 `personaSelectionLabel` 在没有列表时会给出
        * "（已不在角色库里）"这种**会误导人的**文案 —— 宁可用 id，也不要一句假话。
        */
-      const baseTitle = mode === 'idea_association' ? '点子关联' : mode === 'idea_brainstorm' ? '点子头脑风暴' : mode === 'knowledge_doc' ? `知识总结：${docContext?.name ?? '本地文档'}` : mode === 'report' ? `${text.startsWith('week:') ? '周报' : '日报'}：${text.split(':')[1] ?? ''}` : mode === 'plan' ? `AI 计划：${planAnchor.slice(5)}` : mode === 'clarify' ? `澄清：${clarifyText === '' ? '附件任务' : clarifyText.slice(0, 24)}` : mode === 'consult' ? `协助：${task?.title.slice(0, 24)}` : mode === 'breakdown' ? `拆解：${task?.title.slice(0, 24)}` : mode === 'review' ? `复盘：${task?.title.slice(0, 24)}` : `执行：${task?.title.slice(0, 24)}`
+      const baseTitle = mode === 'idea_association' ? '点子关联' : mode === 'idea_brainstorm' ? '点子头脑风暴' : mode === 'knowledge_doc' ? `知识总结：${docContext?.name ?? '本地文档'}` : mode === 'report' ? `${text.startsWith('week:') ? '周报' : '日报'}：${text.split(':')[1] ?? ''}` : mode === 'plan' ? `AI 计划：${planAnchor.slice(5)}` : mode === 'clarify' ? `澄清：${(clarifyTitle || clarifyText || '附件任务').slice(0, 24)}` : mode === 'consult' ? `协助：${task?.title.slice(0, 24)}` : mode === 'breakdown' ? `拆解：${task?.title.slice(0, 24)}` : mode === 'review' ? `复盘：${task?.title.slice(0, 24)}` : `执行：${task?.title.slice(0, 24)}`
       const sessionTitle = personaId === '' ? baseTitle : `${baseTitle} · 角色 ${personaId}`
       await sessionRef.session.rename(sessionTitle).catch(() => undefined)
       let reportContextText = ''
@@ -722,7 +740,9 @@ export function useWorkbenchAISessions(input: UseWorkbenchAISessionsInput): UseW
         ? planPrompt
         : mode === 'clarify'
         ? buildQuickIntakePrompt({
+          taskTitle: clarifyTitle,
           taskText: clarifyText,
+          includeSubtasks: clarifyOptions.includeSubtasks === true,
           attachments,
           documentTexts: attachments.filter((item): item is QuickDocumentDraft => !isQuickImageDraft(item)).map((doc) => ({ name: doc.name, content: doc.content, truncated: doc.truncated })),
           nowIso: new Date().toISOString(),
@@ -734,7 +754,7 @@ export function useWorkbenchAISessions(input: UseWorkbenchAISessionsInput): UseW
            * 本次会话模型那一行必须与**真的生效的那个**一致：
            * 降级时不能把上次选的模型名写进提示词（那会让 AI 与用户都以为换了模型）。
            */
-          modelLabel: effectiveModelLabel(selectionApplication, mode === 'clarify' ? quickModelSelection : promptModelSelection),
+          modelLabel: effectiveModelLabel(selectionApplication, modelSelection),
         })
         : mode === 'consult'
           ? `你是“个人工作台”的任务协助助手。请针对下面这个任务提供咨询、拆解或复盘建议（咨询模式不执行）。\n\n任务 id：${task?.id}\n任务标题：${task?.title}\n任务描述：${task?.description || '（无）'}\n类型：${task?.typeCode} 优先级：${task?.priorityCode} 状态：${task?.statusCode}\n截止：${task?.effectiveDueAt ?? task?.dueAt ?? '无'}\n${memoryContext !== '' ? `\n任务共享记忆（同一任务/子树）：\n${memoryContext}` : ''}\n\n请先理解任务，再给出建议；如果信息不足，可以一次问一个问题。\n\n重要：如果用户要求把结论/补充信息保存回任务，请调用 workbench_update_task(task_id="${task?.id ?? ''}", description="...") 更新原任务；绝对不要调用 workbench_submit_task 新建任务。`
@@ -751,7 +771,8 @@ export function useWorkbenchAISessions(input: UseWorkbenchAISessionsInput): UseW
       // 澄清模式：AI 会话已经接住这条输入，快速录入弹窗就该收起来（P6-3 会把这一行改成注入的
       // `closeQuickEntry()` —— 语义与快速录入域的 `closeIntake` 完全一致：只关窗、不清附件）。
       if (mode === 'clarify') closeIntake()
-      const basePrompt = customPrompt.trim() === '' ? prompt : `${prompt}\n\n用户补充要求：\n${customPrompt.trim()}`
+      const enrichedPrompt = mode === 'clarify' ? prompt : withAttachmentContext(prompt, attachments)
+      const basePrompt = customPrompt.trim() === '' ? enrichedPrompt : `${enrichedPrompt}\n\n用户补充要求：\n${customPrompt.trim()}`
       /**
        * ============================================================
        * 角色绑定（AX-R04：**必须在首次 prompt 之前**）
@@ -803,6 +824,7 @@ export function useWorkbenchAISessions(input: UseWorkbenchAISessionsInput): UseW
       const result = await sessionRef.session.prompt([...imageParts, { type: 'text', text: finalPrompt }], 'queue')
       if (result.ok === false) throw new Error(result.error !== undefined ? String(result.error) : '发送失败')
       if (mode === 'clarify') clearQuickAttachments()
+      else promptAttachments.clear()
       if (mode === 'plan') {
         await api('/api/workbench/ai-sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ scopeCode: 'daily_plan', anchor: planAnchor, sessionId: id, workspace: workspaceId }) })
       }
@@ -915,6 +937,7 @@ export function useWorkbenchAISessions(input: UseWorkbenchAISessionsInput): UseW
    *   有一半是这个）。与角色一样，上一次的选择不该静默成为这一次的（默认=不注入技能）。
    */
   const resetClarifyPicker = (): void => {
+    setQuickModelSelection(readQuickModelSelection())
     setQuickPersona(INHERIT_PERSONA)
     setSelectedSkills([])
     setSkillQuery('')
@@ -922,7 +945,7 @@ export function useWorkbenchAISessions(input: UseWorkbenchAISessionsInput): UseW
   }
 
   return {
-    quickModelSelection, modelModalityTable, promptModal,
+    quickModelSelection, modelModalityTable, promptModal, promptAttachments,
     skillCatalog, skillsAvailable, skillsLoading, skillProblem,
     skillQuery, selectedSkills, promptPersona, quickPersona, promptModelSelection,
     actions: {

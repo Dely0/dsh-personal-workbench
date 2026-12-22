@@ -2,6 +2,16 @@
 
 This project contains code patterns adapted from the following open-source projects.
 
+## SheetJS Community Edition
+
+Excel attachment extraction bundles SheetJS Community Edition 0.20.3 into
+`lib/api/spreadsheet-text.js`. Copyright (C) 2013-present SheetJS.
+The upstream source is compiled and minified without functional modifications.
+The full Apache License 2.0 text is included in `LICENSE-SheetJS`.
+SheetJS is a build-time dependency pinned to its official distribution archive.
+It runs in an isolated server worker to read spreadsheet cell values.
+It does not evaluate formulas or macros.
+
 ## Bundled expert personas (`assets/personas/`)
 
 Nine of the built-in expert personas under `assets/personas/engineering/` and

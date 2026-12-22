@@ -102,7 +102,7 @@ export function TaskDetailPane({
 
   if (selected === null) {
     return (
-  <div className="wb-empty">{t('← 从左侧选择一个任务查看详情')}<br /><span style={{ fontSize: 12 }}>{t('AI 澄清/咨询/拆解会跳转到官方会话区，完成后回这里确认草稿')}</span></div>
+  <div className="wb-empty">{t('← 从左侧选择一个任务查看详情')}</div>
     )
   }
 

@@ -25,7 +25,7 @@ const docDraft = (id, truncated = false) => ({
 
 // ---------------------------------------------------------------- 文件分类
 
-test('quickAttachments: 四种图片 MIME + PDF/DOCX 才收，其余不收', () => {
+test('quickAttachments: 图片、文档、文本与表格均可添加', () => {
   for (const type of ['image/png', 'image/jpeg', 'image/webp', 'image/gif']) {
     assert.equal(isQuickImageFile({ type, name: `a.${type.slice(6)}` }), true, type)
   }
@@ -33,8 +33,8 @@ test('quickAttachments: 四种图片 MIME + PDF/DOCX 才收，其余不收', () 
   assert.equal(isQuickImageFile({ type: 'image/svg+xml', name: 'a.svg' }), false, 'SVG 是脚本载体，绝不收')
   assert.equal(isQuickDocumentFile({ type: 'application/pdf', name: 'a.pdf' }), true)
   assert.equal(isQuickDocumentFile({ type: '', name: 'a.DOCX' }), true, '有些浏览器给不出 MIME，靠扩展名兜底')
-  assert.equal(isQuickDocumentFile({ type: 'text/plain', name: 'a.txt' }), false)
-  assert.equal(isQuickAttachmentFile({ type: 'text/plain', name: 'a.txt' }), false)
+  assert.equal(isQuickDocumentFile({ type: 'text/plain', name: 'a.txt' }), true)
+  assert.equal(isQuickAttachmentFile({ type: 'text/plain', name: 'a.txt' }), true)
 })
 
 test('quickAttachments: 不收的文件带**可读原因**，绝不静默丢弃', () => {
@@ -44,11 +44,11 @@ test('quickAttachments: 不收的文件带**可读原因**，绝不静默丢弃'
     { type: 'application/x-msdownload', name: 'evil.exe' },
   ])
   assert.equal(partition.images.length, 1)
-  assert.equal(partition.documents.length, 0)
-  assert.equal(partition.rejected.length, 2, '两个不收的文件都要出现在 rejected 里')
+  assert.equal(partition.documents.length, 1)
+  assert.equal(partition.rejected.length, 1, '可解析的文本被接收，不支持的文件带可见原因')
   for (const item of partition.rejected) {
     assert.ok(item.name !== '', '原因里要点名是哪个文件')
-    assert.match(item.reason, /只支持|超过|最多/, `原因必须说清为什么：${item.reason}`)
+    assert.match(item.reason, /支持|超过|最多/, `原因必须说清为什么：${item.reason}`)
   }
 })
 
@@ -72,7 +72,7 @@ test('quickAttachments: 图片/文档分别计数、分别限流（超限也给�
 test('quickAttachments: 客户端先按 5MB 拦一次超大文档（不让用户白等上传）', () => {
   const partition = partitionQuickFiles([{ type: 'application/pdf', name: 'huge.pdf', size: 6 * 1024 * 1024 }])
   assert.equal(partition.documents.length, 0)
-  assert.match(partition.rejected[0].reason, /超过 5MB/)
+  assert.match(partition.rejected[0].reason, /不能超过 5MB/)
 })
 
 // ---------------------------------------------------------------- 提示词
@@ -80,10 +80,10 @@ test('quickAttachments: 客户端先按 5MB 拦一次超大文档（不让用户
 test('quickAttachments: 附件说明按类型计数，图片 + 文档都要说出来', () => {
   assert.equal(quickAttachmentSummary([]), '')
   assert.match(quickAttachmentSummary([imageDraft('a')]), /1 张图片/)
-  assert.match(quickAttachmentSummary([docDraft('a')]), /1 份 PDF\/DOCX 文档/)
+  assert.match(quickAttachmentSummary([docDraft('a')]), /1 份文档/)
   const both = quickAttachmentSummary([imageDraft('a'), imageDraft('b'), docDraft('c')])
   assert.match(both, /2 张图片/)
-  assert.match(both, /1 份 PDF\/DOCX 文档/)
+  assert.match(both, /1 份文档/)
   assert.match(both, /description/, '要引导 AI 把附件要点写进 description')
 })
 
@@ -97,7 +97,9 @@ test('quickAttachments: 没有文字但有附件时不留空（否则 AI 会瞎�
 
 test('quickAttachments: 澄清提示词必须带上预分配任务 id、任务资料夹与模型', () => {
   const prompt = buildQuickIntakePrompt({
+    taskTitle: '客户接待准备',
     taskText: '周五接待重要客户',
+    includeSubtasks: true,
     attachments: [imageDraft('a'), docDraft('b')],
     documentTexts: [{ name: 'b.pdf', content: '文档正文', truncated: false }],
     nowIso: '2026-09-15T00:00:00.000Z',
@@ -108,6 +110,8 @@ test('quickAttachments: 澄清提示词必须带上预分配任务 id、任务�
     modelLabel: 'DeepSeek-V41-Flash · high',
   })
   assert.match(prompt, /周五接待重要客户/)
+  assert.match(prompt, /用户提供的标题：[\s\S]*「客户接待准备」/)
+  assert.match(prompt, /用户已选择“拆成子任务”/)
   assert.match(prompt, /reserved-1234/, '必须告诉 AI 用哪个任务 id（资料夹名与任务 id 要对上）')
   assert.match(prompt, /task_id="reserved-1234"/)
   assert.match(prompt, /workspace_path="D:\\Code\\proj\\reserved-1234-周五接待重要客户"/)
@@ -116,12 +120,14 @@ test('quickAttachments: 澄清提示词必须带上预分配任务 id、任务�
   assert.match(prompt, /DeepSeek-V41-Flash · high/)
   assert.match(prompt, /文档正文/, 'PDF/DOCX 抽出的正文要进提示词')
   assert.match(prompt, /1 张图片/)
-  assert.match(prompt, /1 份 PDF\/DOCX 文档/)
+  assert.match(prompt, /1 份文档/)
 })
 
 test('quickAttachments: 没有任务资料夹时提示词不编造路径，但仍约束"别散放文件"', () => {
   const prompt = buildQuickIntakePrompt({
+    taskTitle: '',
     taskText: '随手记一笔',
+    includeSubtasks: false,
     attachments: [],
     documentTexts: [],
     nowIso: '2026-09-15T00:00:00.000Z',
@@ -135,6 +141,27 @@ test('quickAttachments: 没有任务资料夹时提示词不编造路径，但�
   assert.equal(/任务资料夹：/.test(prompt), false, '没有资料夹时不要在提示词里编一个')
   assert.match(prompt, /task_id="reserved-1"/)
   assert.match(prompt, /如需在澄清阶段创建文件，请放在当前工作区内并说明位置/)
+  assert.match(prompt, /用户没有选择子任务拆分/)
+})
+
+test('quickAttachments: 只填写标题也能进入澄清，并且子任务建议由用户显式开启', () => {
+  const prompt = buildQuickIntakePrompt({
+    taskTitle: '整理客户反馈',
+    taskText: '',
+    includeSubtasks: false,
+    attachments: [],
+    documentTexts: [],
+    nowIso: '2026-09-15T00:00:00.000Z',
+    workspaceRootLabel: '当前连接工作区',
+    reservedTaskId: 'reserved-title-only',
+    taskFolderPath: '',
+    taskFolderRelative: '',
+    modelLabel: '跟随 DSH 默认模型',
+  })
+  assert.match(prompt, /「整理客户反馈」/)
+  assert.match(prompt, /「（未提供内容）」/)
+  assert.match(prompt, /用户没有选择子任务拆分/)
+  assert.equal(/用户已选择“拆成子任务”/.test(prompt), false)
 })
 
 // ---------------------------------------------------------------- 模型收图判定
