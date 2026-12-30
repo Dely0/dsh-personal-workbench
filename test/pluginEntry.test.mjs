@@ -16,10 +16,10 @@
  *
  * 3. **peer 区间覆盖"能力门槛"与当前最新核心，且下界不被抬高**：
  *    `dsh-commands` 的区间就是 `MIN_HOST_VERSION` 所在的那条 —— 必须同时含
- *    `0.1.5-rc.1`（= `MIN_HOST_VERSION`）与 `0.2.0-rc.2`，且**不含** `0.1.0-rc.5`。
+ *    `0.1.5-rc.1`（= `MIN_HOST_VERSION`）与 `0.4.0-rc.2`，且**不含** `0.1.0-rc.5`。
  *
  *    ⚠️ 这里刻意**不写 `assert.equal(peers[...], '^' + MIN_HOST_VERSION)`**（曾经就是这么写的，
- *    0.2.0-rc.1 一到就变成假红）：**"最低能力门槛"与"声明兼容范围"是两件事** ——
+ *    宿主升级时会变成假红）：**"最低能力门槛"与"声明兼容范围"是两件事** ——
  *    门槛（`layout.selectPanel` 从 0.1.5-rc.1 起才有）没变，但声明范围必须同时认下界与新核心。
  *    真实事故：DSH 0.2.0-rc.1 新增插件兼容性预检，只认 `peerDependencies` 里的 semver 区间，
  *    判定不过就把插件整行 `disabled = true`（**静默禁用**，不报错、服务照常、页面照常），
@@ -44,7 +44,7 @@ const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url),
 const HOST_HEAD = '0.1.5-rc.1'
 
 /** 当前必须被覆盖的最新核心（DSH 每升一个大版本，把它往前推一格）。 */
-const NEWEST_HOST = '0.3.0-rc.2'
+const NEWEST_HOST = '0.4.0-rc.2'
 
 test('pluginEntry: 宿主 inject 包含 commands（前置），且绝不包含 llm（可选增强）', () => {
   assert.ok(plugin.inject.includes('commands'), '/workbench 命令需要 commands 服务，缺了就不该启动')
@@ -159,8 +159,10 @@ test('pluginEntry: 上面那个区间判定器本身是可信的（否则断言�
     ['0.2.0-rc.2', '^0.1.5-rc.1 || ^0.2.0-rc.1', true],  // 新核心线的后续 prerelease
     ['0.2.1', '^0.2.0-rc.1', true],        // caret 覆盖同线后续正式版
     ['0.2.9', '^0.1.5-rc.1 || ^0.2.0-rc.1', true],
-    ['0.3.0-rc.1', '^0.1.5-rc.1 || ^0.2.0-rc.1', false], // 下次核心升大版本时会再红一次（刻意）
+    ['0.3.0-rc.1', '^0.1.5-rc.1 || ^0.2.0-rc.1', false],
     ['0.3.0', '^0.1.5-rc.1 || ^0.2.0-rc.1', false],
+    ['0.4.0-rc.1', '^0.1.5-rc.1 || ^0.2.0-rc.1 || ^0.3.0-rc.2 || ^0.4.0-rc.2', false],
+    ['0.4.0-rc.2', '^0.1.5-rc.1 || ^0.2.0-rc.1 || ^0.3.0-rc.2 || ^0.4.0-rc.2', true],
   ]
   for (const [version, range, expected] of CASES) {
     assert.equal(satisfies(version, range), expected, `satisfies(${version}, ${range}) 应为 ${expected}`)
@@ -192,12 +194,12 @@ test('pluginEntry: dsh-* peer 区间同时覆盖能力门槛与最新核心，�
   assert.equal(/\*/.test(commands), false, `peer 区间不许出现 *：${commands}`)
   assert.equal(/>=\s*0/.test(commands), false, `peer 区间不许退化成 >=0：${commands}`)
 
-  // 4) 新旧主机都必须通过预检，下一条核心线需另行验证。
+  // 4) 新旧主机都必须通过预检，0.4 rc.1 仍需另行验证。
   for (const name of DSH_PEERS) {
     const range = pkg.peerDependencies[name]
     assert.equal(typeof range === 'string' && range.trim() !== '', true, `peer 缺少 ${name}`)
     assert.equal(satisfies('0.4.0-rc.1', range), false, `${name} 误放行未验证的核心版本`)
-    for (const version of [HOST_HEAD, '0.2.0-rc.2', '0.2.3-alpha.3', NEWEST_HOST]) {
+    for (const version of [HOST_HEAD, '0.2.0-rc.2', '0.2.3-alpha.3', '0.3.0-rc.2', NEWEST_HOST]) {
       assert.equal(satisfies(version, range), true, `${name} 的区间漏了 ${version}：${range}`)
     }
   }

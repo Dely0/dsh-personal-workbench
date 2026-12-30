@@ -5,9 +5,8 @@
  * 解析入口 `entryLocale.ts`。这里钉住三件会静默出错的事：
  * 1. 入口不许自己实现一遍 `auto` 的解析方向 —— 必须与面板内部同一个 `resolveLocale`；
  * 2. 未翻译的入口 key 原样回中文，不能变成空白（英文浏览器看到空按钮）；
- * 3. 入口文案在客户端源码里**只有一处中文原文**：侧栏注册与会话标题栏按钮
- *    必须共用 `entryText(ENTRY_TITLE_KEY)`，否则按 aria-label 找那一行会找不到
- *    （`officialPanelRowRendered` 的取值口径与注册必须一致）。
+ * 3. 入口文案在客户端源码里**各只有一处中文原文**：侧栏注册与诊断查询共用
+ *    `entryText(ENTRY_LABEL_KEY)`，会话标题栏按钮的 title 使用独立的说明文案。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -15,7 +14,10 @@ import { assertClientCount, read } from './_clientSources.mjs'
 import {
   ENTRY_LOCALE_STORAGE_KEY, entryLocaleFor, entryTextFor,
 } from '../lib/client/entryLocale.js'
+import { ENTRY_LABEL_KEY, ENTRY_TITLE_KEY } from '../lib/client/entryContract.js'
 
+const ENTRY_LABEL_ZH = '个人工作台'
+const ENTRY_LABEL_EN = 'Personal Workbench'
 const ENTRY_TITLE_ZH = '打开工作台（任务 / 日历 / 知识库 / 点子）'
 const ENTRY_TITLE_EN = 'Open Workbench (tasks / calendar / knowledge / ideas)'
 
@@ -36,6 +38,8 @@ test('入口语言与面板内部同一个解析：auto 跟浏览器，显式选
 test('入口文案：英文查表 / 中文原样 / 未收录回中文而不是空串', () => {
   assert.equal(entryTextFor('en-US', 'zh-CN', '工作台'), 'Workbench')
   assert.equal(entryTextFor('zh-CN', 'en-US', '工作台'), '工作台')
+  assert.equal(entryTextFor('en-US', 'zh-CN', ENTRY_LABEL_KEY), ENTRY_LABEL_EN)
+  assert.equal(entryTextFor('zh-CN', 'en-US', ENTRY_LABEL_KEY), ENTRY_LABEL_ZH)
   assert.equal(entryTextFor('auto', 'ru-RU', ENTRY_TITLE_ZH), ENTRY_TITLE_EN)
   assert.equal(entryTextFor('auto', 'zh-CN', ENTRY_TITLE_ZH), ENTRY_TITLE_ZH)
   assert.equal(entryTextFor('auto', 'ru-RU', '收起工作台'), 'Close Workbench')
@@ -46,15 +50,19 @@ test('入口缓存键不许改名（改名 = 用户之前选过的语言在下�
   assert.equal(ENTRY_LOCALE_STORAGE_KEY, 'dsh-personal-workbench.entry-ui-locale')
 })
 
-test('入口文案只有一处中文原文：注册与标题栏共用同一个解析结果', () => {
-  // 定义处恰好一处（`entryContract.ts`）；英文表在 src/shared，不算客户端的第二份。
-  assertClientCount(assert, new RegExp(escapeRegExp(`'${ENTRY_TITLE_ZH}'`), 'g'), 1,
-    '入口文案在客户端源码里只能定义一次')
-  // 两个渲染点都必须是 entryText(ENTRY_TITLE_KEY)：侧栏注册 + 会话标题栏按钮的 title。
-  assertClientCount(assert, /entryText\(ENTRY_TITLE_KEY\)/g, 2,
-    '侧栏注册与会话标题栏必须都走 entryText(ENTRY_TITLE_KEY)')
-  assert.ok(!read('src/client/index.tsx').includes(`'${ENTRY_TITLE_ZH}'`),
-    'index.tsx 不许再内联这条文案（注册与查询各算一次就是 issue #12 的老坑）')
+test('侧栏显示名为个人工作台，注册与面板标题共用同一个词条', () => {
+  assert.equal(ENTRY_LABEL_KEY, ENTRY_LABEL_ZH)
+  assert.equal(ENTRY_TITLE_KEY, ENTRY_TITLE_ZH)
+  assertClientCount(assert, new RegExp(escapeRegExp(`'${ENTRY_LABEL_ZH}'`), 'g'), 1,
+    '侧栏和面板标题共用的显示名只能定义一次')
+  assertClientCount(assert, /entryText\(ENTRY_LABEL_KEY\)/g, 1,
+    '侧栏注册必须从 ENTRY_LABEL_KEY 解析显示名')
+  assertClientCount(assert, /\bt\(ENTRY_LABEL_KEY\)/g, 1,
+    '面板标题必须从 ENTRY_LABEL_KEY 解析显示名')
+  assertClientCount(assert, /entryText\(ENTRY_TITLE_KEY\)/g, 1,
+    '会话标题栏按钮继续使用说明性 title')
+  assert.ok(!read('src/client/index.tsx').includes(`'${ENTRY_LABEL_ZH}'`),
+    'index.tsx 不许内联侧栏显示名')
 })
 
 test('入口镜像只有两个写入点：装载设置后、保存设置后（权威源仍是服务端 meta）', () => {

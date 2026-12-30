@@ -15,7 +15,7 @@ import { WORKBENCH_BUILD_ID } from './buildId.js'
 import { isAiSessionReusable } from './aiSessionReuse.js'
 import { checkHostCapabilities, refuseToStart, type SlotsProbe } from './capabilities.js'
 import {
-  ENTRY_TITLE_KEY, OFFICIAL_MAIN_SLOT, OFFICIAL_OVERLAY_SLOT, OFFICIAL_PANEL_LIST_SLOT,
+  ENTRY_LABEL_KEY, ENTRY_TITLE_KEY, OFFICIAL_MAIN_SLOT, OFFICIAL_OVERLAY_SLOT, OFFICIAL_PANEL_LIST_SLOT,
 } from './entryContract.js'
 // 入口文案的语言：侧栏行与会话标题栏按钮由宿主槽位渲染，在 I18nProvider 之外（见该文件文件头）。
 import { entryText } from './entryLocale.js'
@@ -1834,7 +1834,7 @@ export function apply(ctx: unknown): () => void {
      */
     try {
       const disposeList = slots.inject(OFFICIAL_PANEL_LIST_SLOT, () => slots.register(
-        { name: OFFICIAL_PANEL_LIST_SLOT, id: PANEL_NAME, order: -4, label: entryText(ENTRY_TITLE_KEY) },
+        { name: OFFICIAL_PANEL_LIST_SLOT, id: PANEL_NAME, order: -4, label: entryText(ENTRY_LABEL_KEY) },
         // 模块级稳定组件（理由见 WorkbenchPanelEntry）
         WorkbenchPanelEntry as unknown as (props: Record<string, unknown>) => JSX.Element | null,
       ))

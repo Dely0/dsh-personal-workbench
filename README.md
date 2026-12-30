@@ -51,7 +51,7 @@ dsh plugin --profile web add file:/path/to/dsh-personal-workbench-<version>.tgz
 
 ## 快速上手
 
-1. 侧栏点「工作台」打开面板；
+1. 侧栏点「个人工作台」打开面板；
 2. 「快速录入」说一句话 → AI 澄清 → 确认建任务；
 3. 任务详情点「AI 执行」→ 在会话里干活 → 完成后回面板**验收**；
 4. 「今日」看待办与容量，需要时点「AI 智能排序」排今天的顺序；「日历」按天回看与排期。
@@ -60,7 +60,7 @@ dsh plugin --profile web add file:/path/to/dsh-personal-workbench-<version>.tgz
 
 | 项 | 要求 | 拿不到时 |
 |---|---|---|
-| **面板本体**（官方槽位 + `layout.selectPanel`） | **DSH `0.1.5-rc.1+`** | **面板整块不启动**并打一条可读日志（刻意不降级） |
+| **面板本体**（官方槽位 + `layout.selectPanel`） | 最低能力版本为 DSH `0.1.5-rc.1`；peer 范围包括 `^0.1.5-rc.1`、`^0.2.0-rc.1`、`^0.3.0-rc.2` 与 `^0.4.0-rc.2` | **面板整块不启动**并打一条可读日志 |
 | 服务端能力：任务/日历/知识库/点子、提醒、日报周报、`workbench_*` 工具 | `0.1.0-rc.6+` | — |
 | 会话绑定 `sessions.retain()` | `0.1.7-rc.2+` | 旧宿主自动回落 `sessions.binding()` |
 | Skill 选择器 | 宿主 `skills` 注册表 | 选择器隐藏 |
@@ -97,6 +97,7 @@ pnpm build && pnpm dev:install   # 装盘到本机 profile（装完重启 dsh we
 
 | 版本 | 要点 |
 |---|---|
+| **1.19.0** | 适配 DSH `0.4.0-rc.2`，侧栏显示名称统一为“个人工作台”。详见[发布说明](docs/releases/v1.19.0.md) |
 | **1.18.0** | 智能录入与 AI 弹窗改版，扩展 Markdown、文本和 Excel 附件，支持思考强度选择，修复 DSH 安装策略兼容。详见[发布说明](docs/releases/v1.18.0.md) |
 | **1.17.3** | 修复 React 19 宿主下的客户端启动异常（[#23](https://github.com/Dely0/dsh-personal-workbench/issues/23)），支持 DSH `0.3.0-rc.2`（[#24](https://github.com/Dely0/dsh-personal-workbench/issues/24)）。详见[发布说明](docs/releases/v1.17.3.md) |
 | **1.17.2** | **两处「点开就废」的可用性修复**：① **模型选择器一个模型都列不出来**（[issue #19](https://github.com/Dely0/dsh-personal-workbench/issues/19) / PR [#20](https://github.com/Dely0/dsh-personal-workbench/pull/20)，[@SnowNight777](https://github.com/SnowNight777)）—— DSH 0.2.1-rc.3 上宿主 `directoryFor(sessionId)` 先查 `sessions.scope()`，scope 只在有人 `retain()` 之后才物化，而 `ModelPicker` 自己挑会话却从不 retain ⇒ 先报 `ui-model-selection: session "…" resolved no scope`，补掉后首次建目录再报 `cannot get property "remote.session" without inject`（cordis traceable 服务把服务实例 `ctx` 影射成调用方 ctx）。本版取目录前按契约 retain（引用计数、卸载/切会话释放）、挑会话口径收敛到 `pickDirectorySessionId()`、调用宿主服务改走 `ctx.inject(['remote.session'])` 的子 ctx（可选依赖，不把没装该 provider 的机器整块面板 pending），重试判据只认 `resolved no scope` / `resolved no binding`。② **「AI 执行」弹窗拿不到「开始」**（[issue #17](https://github.com/Dely0/dsh-personal-workbench/issues/17) / PR [#21](https://github.com/Dely0/dsh-personal-workbench/pull/21)，[@WUWAN01](https://github.com/WUWAN01) 报告）—— `.wb-modal` 无高度上限、操作栏走普通文档流，1080p/150% 下弹窗高于视口、底部「取消/开始」被推到屏幕外且整页滚动救不回来（`task_sessions` 0 行）；本版加 `max-height:min(88vh,900px)`、`overflow-y:auto`、`overscroll-behavior:contain`，底栏改 `position:sticky` 并补图层底色，附「缺一条规则就红」的 CSS 判据与实机双相位探针 `scripts/repro/repro-issue17-modal-overflow.mjs`。同版合入 i18n 深度翻译二轮（[PR #18](https://github.com/Dely0/dsh-personal-workbench/pull/18)，[@Chewbacca96](https://github.com/Chewbacca96)）。详见 [docs/releases/v1.17.2.md](docs/releases/v1.17.2.md) |

@@ -11,6 +11,7 @@
 import type { WorkbenchAssembly } from './assembly.js'
 import { Icon } from '../components/Icon.js'
 import { useI18n } from '../i18n.js'
+import { ENTRY_LABEL_KEY } from '../entryContract.js'
 
 export function WorkbenchHeader(props: WorkbenchAssembly): JSX.Element {
   const { t } = useI18n()
@@ -22,7 +23,7 @@ export function WorkbenchHeader(props: WorkbenchAssembly): JSX.Element {
   const { closePanel, collapseAll, forms, openQuickEntry, pendingCount } = props
   return (
     <div className="wb-h">
-        <div className="wb-title"><Icon name="calendar" size={19} />{t('个人工作台')}</div>
+        <div className="wb-title"><Icon name="calendar" size={19} />{t(ENTRY_LABEL_KEY)}</div>
         <div className="wb-segmented">
           <button className={`wb-seg ${view === 'today' ? 'on' : ''}`} onClick={() => setView('today')}><Icon name="today" />{t('今日')}</button>
           <button className={`wb-seg ${view === 'calendar' ? 'on' : ''}`} onClick={() => setView('calendar')}><Icon name="calendar" />{t('日历')}</button>
