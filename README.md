@@ -3,21 +3,31 @@
 [![npm version](https://img.shields.io/npm/v/@dely0/dsh-personal-workbench)](https://www.npmjs.com/package/@dely0/dsh-personal-workbench)
 [![license](https://img.shields.io/npm/l/@dely0/dsh-personal-workbench)](./LICENSE)
 
-**DSH（DeepSeek Harness）个人工作台插件**：把 DSH 变成「日历 + 层级任务 + AI 助手」的工作台。
-自然语言录入任务，AI 澄清 / 拆解 / 执行 / 复盘，数据全部留在本机。
+**个人工作台**把日历、任务、知识库和点子放在 DeepSeek Harness（DSH）里。用一句话记下要做的事，让 AI 帮你拆解步骤、安排今天的时间。执行结果由你验收。
 
-[English](#english) · 简体中文
+[安装](#安装) · [快速上手](#快速上手) · [兼容性](#兼容性) · [English](#english)
 
-![今日](screenshot/%E4%BB%8A%E6%97%A5%E4%BB%BB%E5%8A%A1.PNG)
+## 新版界面
 
-| 日历 | 快速录入 | 知识库 |
-|---|---|---|
-| ![日历](screenshot/%E6%97%A5%E5%8E%86%E5%8A%9F%E8%83%BD.png) | ![快速录入](screenshot/%E5%BF%AB%E9%80%9F%E5%BD%95%E5%85%A5.png) | ![知识库](screenshot/%E7%9F%A5%E8%AF%86%E5%BA%93.png) |
+首次打开默认使用「经典版」。在顶栏点 **「新版」** 切换五个页面的布局，点 **「换肤」** 从六款配色中选择。工作台会在本机记住这两项设置。
+
+**今日**把已排任务、剩余时间和最近七天的完成趋势放在一起。图中的读书节还有 1 小时可用，可以再安排一件小事，也可以留给临时工作。
+
+[![今日工作台已安排六项任务，计划投入五小时三十分钟，剩余一小时](https://raw.githubusercontent.com/Dely0/dsh-personal-workbench/6b14544784d904f5e460e6de6b83c3c230c0c9ad/screenshot/v2/today.png)](https://raw.githubusercontent.com/Dely0/dsh-personal-workbench/6b14544784d904f5e460e6de6b83c3c230c0c9ad/screenshot/v2/today.png)
+
+| 日历 · 选一天查看计划和到期事项 | 任务 · 按状态筛选，展开子任务查看进度 |
+| --- | --- |
+| [![月历与选中日期的计划清单](https://raw.githubusercontent.com/Dely0/dsh-personal-workbench/6b14544784d904f5e460e6de6b83c3c230c0c9ad/screenshot/v2/calendar.png)](https://raw.githubusercontent.com/Dely0/dsh-personal-workbench/6b14544784d904f5e460e6de6b83c3c230c0c9ad/screenshot/v2/calendar.png) | [![筛选待办和进行中的任务，展开读书节专题](https://raw.githubusercontent.com/Dely0/dsh-personal-workbench/6b14544784d904f5e460e6de6b83c3c230c0c9ad/screenshot/v2/list.png)](https://raw.githubusercontent.com/Dely0/dsh-personal-workbench/6b14544784d904f5e460e6de6b83c3c230c0c9ad/screenshot/v2/list.png) |
+| **知识库 · 按标签查找笔记和模板** | **点子 · 按文件夹整理灵感卡片** |
+| [![在知识库中阅读活动页上线检查清单](https://raw.githubusercontent.com/Dely0/dsh-personal-workbench/6b14544784d904f5e460e6de6b83c3c230c0c9ad/screenshot/v2/knowledge.png)](https://raw.githubusercontent.com/Dely0/dsh-personal-workbench/6b14544784d904f5e460e6de6b83c3c230c0c9ad/screenshot/v2/knowledge.png) | [![按现场互动、选书灵感和城市漫步整理点子](https://raw.githubusercontent.com/Dely0/dsh-personal-workbench/6b14544784d904f5e460e6de6b83c3c230c0c9ad/screenshot/v2/ideas.png)](https://raw.githubusercontent.com/Dely0/dsh-personal-workbench/6b14544784d904f5e460e6de6b83c3c230c0c9ad/screenshot/v2/ideas.png) |
+
+以上截图来自 v2.0.0 新版界面，使用虚构的读书节示例数据。点击图片可查看原图。
 
 ## 亮点
 
-- **五页双版布局**　从顶栏选择「新版」或「经典版」，今日、日历、任务、知识库和点子共用六款配色，布局与选色保存在本机。
-- 📅 **日历（周/月）+ 树状任务列表**；「今日」「日历」「任务」三视图，筛选排序可组合、保留父子层级
+- 📅 **计划与日历**　按周或月查看到期事项，结合今日可用时间调整安排。
+- 🌳 **任务树**　按类型、状态和优先级筛选，在同级任务间排序，保留父子关系。
+- 💡 **点子与知识库**　把灵感归入文件夹，把实践经验整理成可检索的笔记、决策和模板。
 - ✨ **智能录入** → 填写标题与需求，通过 AI 对话完善任务，可选同时拆成子任务
 - 📎 **AI 会话附件** → 录入、执行、协助、拆解等入口支持图片、PDF、DOCX、Markdown、文本、CSV 和 Excel（XLSX/XLS），可选择、拖入或粘贴
 - 🧠 **模型与思考强度** → 各 AI 弹窗共用模型设置，思考强度档位由 DSH 模型目录提供
@@ -28,7 +38,7 @@
 - 🎯 **会话前选 Skill / 模型 / 角色**，提示词自动注入「加载这些技能」
 - ⏰ **到期提醒**：页内横幅 + 系统通知；可选微信通道（需 `@xmanrui/dsh-im`）
 - 🌐 **界面语言**：自动 / 中文 / English（设置 → 语言）；顶栏、设置、角色库/专家、快速录入、任务表单、知识库与选择器已支持英文，深层说明文案增量迁移
-- 🔒 **数据只在本机** `~/.dsh/workbench`，不上传任何服务器
+- 🔒 **本地存储**　工作台数据保存在 `~/.dsh/workbench`。开启 AI 会话时，所选内容会交给 DSH 配置的模型处理。
 
 ## 安装
 
@@ -52,10 +62,10 @@ dsh plugin --profile web add file:/path/to/dsh-personal-workbench-<version>.tgz
 
 ## 快速上手
 
-1. 侧栏点「个人工作台」打开面板；
-2. 「快速录入」说一句话 → AI 澄清 → 确认建任务；
-3. 任务详情点「AI 执行」→ 在会话里干活 → 完成后回面板**验收**；
-4. 「今日」看待办与容量，需要时点「AI 智能排序」排今天的顺序；「日历」按天回看与排期。
+1. 从侧栏打开「个人工作台」，在顶栏选择「新版」。
+2. 点「快速录入」，试试输入「周五前完成读书节报名页，先检查手机上的报名流程」。与 AI 确认需求后创建任务。
+3. 打开「今日」，根据剩余时间安排任务。可以手动编辑计划，也可以让 AI 提出顺序，确认后应用。
+4. 从任务详情启动「AI 执行」，回到工作台验收结果。「今日投入结束」只结束当天的安排，任务可以继续。
 
 ## 兼容性
 
@@ -176,12 +186,15 @@ pnpm build && pnpm dev:install   # 装盘到本机 profile（装完重启 dsh we
 
 # English
 
-**A personal workbench plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH)** —
-turn DSH into a calendar + hierarchical task list + AI assistant workbench. All data stays on your machine.
+**Personal Workbench for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)** brings daily plans, a calendar, tasks, knowledge and ideas into DSH. Capture a task in your own words, ask AI to break it down and plan your day, then review the result yourself.
+
+The workbench opens in **Classic** by default. Choose **New** in the top bar to switch all five views, then use **Theme** to pick one of six colors. Both preferences are saved locally. The [screenshots](#新版界面) show a fictional reading festival in the v2.0.0 interface.
 
 ## Highlights
 
-- 📅 Calendar (week/month) + tree task list; Today / Calendar / Tasks views with combinable filters that keep parent-child structure
+- 📅 Compare planned time with available hours in Today. Switch between week and month in Calendar.
+- 🌳 Filter tasks by type, status and priority while keeping subtasks with their parents.
+- 💡 Group ideas into folders and search notes, lessons, decisions and templates by tag.
 - ✨ Smart capture → add a title and requirements, refine the task through AI conversation, and optionally propose subtasks
 - 📎 AI attachments → images, PDF, DOCX, Markdown, text, CSV, and Excel (XLSX/XLS) across capture and AI session dialogs
 - 🧠 Model and reasoning effort → shared controls in every AI dialog, using the options exposed by the DSH model directory
@@ -192,7 +205,7 @@ turn DSH into a calendar + hierarchical task list + AI assistant workbench. All 
 - 🎯 Pick Skill / model / persona before each AI session; prompt gets a "load these skills" instruction
 - ⏰ Due reminders (in-panel banner + system notification), optional WeChat channel via `@xmanrui/dsh-im`
 - 🌐 **UI language**: auto / 中文 / English (Settings → Language); top-level chrome, settings, personas/experts, quick capture, task forms, knowledge view and pickers are translated, with deeper copy migrated incrementally
-- 🔒 Local-only storage at `~/.dsh/workbench`
+- 🔒 Workbench data is stored locally in `~/.dsh/workbench`. When you start an AI session, DSH sends the selected content to your configured model.
 
 ## Install
 
