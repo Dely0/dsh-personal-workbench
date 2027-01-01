@@ -40,6 +40,8 @@ import type { ExpertInstallResult } from '../shared/expert.js'
 import { useWorkbenchPolling } from './hooks/useWorkbenchPolling.js'
 import { useWorkbenchNavigation } from './hooks/useWorkbenchNavigation.js'
 import { useWorkbenchBusy } from './hooks/useWorkbenchBusy.js'
+import { useWorkbenchAppearance } from './hooks/useWorkbenchAppearance.js'
+import { useChartVisibility } from './hooks/useChartVisibility.js'
 import type { WorkbenchAssembly } from './app/assembly.js'
 import { WorkbenchHeader } from './app/WorkbenchHeader.js'
 import { WorkbenchOverlays } from './app/WorkbenchOverlays.js'
@@ -102,34 +104,13 @@ function WorkbenchApp({ runtime, closePanel }: { runtime: WorkbenchRuntime; clos
   const nav = useWorkbenchNavigation()
   const { view } = nav
   const { setView } = nav.actions
-  /**
-   * 任务数据域（D17/P3-4）：原来摊在这里的 4 个 state（`bootstrap`/`tasks`/`pendingCompletions`/
-   * `selected`）与文件中部第 430 行的 `taskKnowledge`、第 482 行的 `selectedRef`、
-   * 四个只读派生（`dicts`/`dictOf`/`pendingMap`/`childrenIndex`/`childrenOf`）以及
-   * `refresh`/`loadTaskDetail`/`patchTask`/`completePlanTask`/`saveProgress`/
-   * `completeTaskFromProgress`/`deferPlanTask` 全部收进了 `hooks/useTaskData.ts`。
-   *
-   * ⚠️ 那个 hook 是在**反馈域的 `error`/`notice` 之后**才调用的 —— 它按设计 §5 用注入回调
-   * 拿反馈（`onError`/`onNotice`），而 `const` 没有提升，声明在前才拿得到。见下面
-   * `const data = useTaskData(...)`。
-   */
-  /**
-   * 任务表单域（D17/P3-3）：原来摊在这里的 3 个 state（`showForm`/`subtaskParent`/`editDraft`）
-   * 与文件中部那个 `formWorkspace` 一起收进了 `hooks/useTaskForms.ts`。
-   *
-   * 入口自己只需要三样**读取值**（编辑草稿、子任务父任务、表单工作区）与动作 —— 动作全部经
-   * `forms.actions` 取，不再持有可写副本（设计 §5：视图拿意图，不拿 setter）。
-   */
+  const appearance = useWorkbenchAppearance()
+  const chartVisibility = useChartVisibility()
+  // 表单状态由 useTaskForms 持有，各视图只调用 forms.actions。
   const forms = useTaskForms()
   const { editDraft, formWorkspace } = forms
   const { dismissOnTaskChange } = forms.actions
-  /**
-   * 任务详情域（D17/P3-2）：原来摊在这里的 6 个 state 收进了 `hooks/useTaskDetailModel.ts`。
-   *
-   * 入口自己只需要四样：关联会话时要开关选择器 + 连接期间置忙，打开任务时要复位详情视图。
-   * 其余读取值（页签、折叠态、选择器是否展开、搜索词…）由 `TaskDetailPane` 直接从 `detail` 取，
-   * 不再经过本文件 —— 所以这里**只解构入口真正用到的那几个**。
-   */
+  // 关联会话与打开任务需要详情动作，详情面板从 detail 读取其它状态。
   const detail = useTaskDetailModel()
   const { sessionPickerRole, sessionPickerQuery } = detail
   const { setSessionPickerBusy, resetDetailView, closeSessionPicker } = detail.actions
@@ -264,44 +245,22 @@ function WorkbenchApp({ runtime, closePanel }: { runtime: WorkbenchRuntime; clos
   // AI 会话域（D17/P6-3）：技能目录装载（`loadSkills`，`useCallback(…, [])`）已收进
   // hooks/useWorkbenchAISessions.ts，连同原注释 —— 空目录必须报成可恢复故障、不许整块隐藏。
 
-  /**
-   * D17 / P1：知识域的全部 state / effect / 动作已经收进 `hooks/useKnowledge.ts`。
-   *
-   * ⚠️ 为什么调用点在这里、而不是原来的 state 声明区：本 hook 的入参里有 `dictOf` / `busy` / `view`，
-   * 它们在本组件里**先声明后使用**（`const` 没有提升）—— 放到前面会直接 ReferenceError。
-   * 这个位置与拆分前那批 state/effect 的先后次序一致，hook 调用次序不变；
-   * 域 hook 常驻在顶层、不放进条件视图，所以切视图不会重置知识域状态（设计 §4.2）。
-   *
-   * ⚠️ `startAISession` 是**本组件中部**才声明的 `const`（没有提升），所以这里传的是
-   * 一个**惰性转发 ref**（`startAISessionRef`），在它定义之后一行内写入 `current`；
-   * 否则 `useKnowledge` 的入参求值当场 ReferenceError。
-   */
+  // 知识域在 dictOf、busy 和 view 初始化后常驻。startAISession 稍后定义，通过 ref 惰性转发。
   const startAISessionRef = useRef<StartAISessionFn | null>(null)
   const knowledge = useKnowledge({
     activeView: view,
+    focus: appearance.layout === 'focus',
     dictOf,
     busy,
     setBusy,
     runtime,
     isAlive: () => instanceAlive,
     startAISession: startAISessionRef,
-    setError: (message) => setError(message),
-    setNotice: (message) => setNotice(message),
+    setError, setNotice,
   })
 
-  /**
-   * D17 / P2：点子域的全部 state / 派生 / 动作已经收进 `hooks/useIdeas.ts`。
-   *
-   * 与知识域同样常驻在顶层、不放进条件视图：切视图不会重置点子域状态（设计 §4.2）。
-   * `startAISession` 在下面才声明（`const` 没有提升），所以这里用同一个惰性转发 ref；
-   * `ideasAll` 是 `ideas` 的只读快照，供上面 `startAISession` 里拼 `idea_association` /
-   * `idea_brainstorm` 提示词用 —— 可写状态仍然只有 `useIdeas` 一份。
-   */
-  const ideas = useIdeas({
-    activeView: view,
-    setError: (message) => setError(message),
-    setNotice: (message) => setNotice(message),
-  })
+  // 点子域也常驻并共用会话转发。ideasAll 是生成关联和头脑风暴提示词所需的只读快照。
+  const ideas = useIdeas({ activeView: view, setError, setNotice })
   const ideasAll = ideas.allIdeas
   useEffect(() => { void refresh().catch((e: unknown) => setError(e instanceof Error ? e.message : String(e))) }, [refresh])
   // 设置域（D17/P5-1）：设置装载 effect 已收进 hooks/useWorkbenchSettings.ts。
@@ -488,28 +447,9 @@ function WorkbenchApp({ runtime, closePanel }: { runtime: WorkbenchRuntime; clos
   // 设计 §3 —— `views/` 不许发 HTTP，请求形状归域。
   // 日期域（D17/P4）：今日/日历两棵树的展开集合已收进 hooks/useDayWorkspace.ts
 
-  /**
-   * D17 / P3-1：任务列表域（state / 落盘 / 派生 / 动作）已经收进 `hooks/useTaskListModel.ts`。
-   *
-   * ⚠️ 调用点仍在原来那批 state 的声明处（`const` 没有提升）：入参 `tasks` / `dictOf` 到这里都已声明，
-   * hook 内部的调用次序也与拆分前那批 `useState` / `useMemo` 一致。常驻在顶层、不放进条件视图，
-   * 所以切视图不会重置列表的筛选与展开集合（设计 §4.2）。
-   */
+  // 列表常驻，切换视图后保留筛选与展开集合。
   const taskList = useTaskListModel({ tasks, dictOf })
-  /**
-   * 「恢复任务」与「新建子任务」的请求本体（D17/P3-2 从详情面板搬上来的）。
-   *
-   * 为什么搬上来：设计 §3 明令 `views/` 不做 api 请求。搬的只有"谁发请求"——
-   * 请求形状、payload 字段与顺序、成功后的提示/刷新/退出归档态**逐字未改**。
-   * D17/P3-4 复核后**留在装配层**（没有跟着任务数据域一起进 `useTaskData`）：这两个动作都不是
-   * 纯任务数据操作，每个都跨两个以上的域 —— `restoreTask` 写任务域（POST restore）＋列表域
-   * （`taskList.actions.setArchivedMode(false)`）＋反馈域；`createSubtask` 写任务域（POST 子任务）
-   * ＋表单域（`forms.actions.setSubtaskParent(null)`）＋反馈域。按设计 §4.1 第 148 行的定案
-   * （跨域组合归装配层），"谁发请求"留在入口。
-   */
-  // 「恢复任务」与「新建子任务」（D17/P7-1）：请求本体已收进 hooks/useTaskData.ts ——
-  // 跨域那一步（退出列表域的「查看归档」/ 收起表单域的子任务表单）以注入回调交回装配层。
-  // 详情面板的 `onRestoreTask={restoreTask}` 与 `onCreateSubtask={createSubtask}` 仍从这里传下去。
+  // useTaskData 负责请求。恢复后退出归档、新建子任务后收起表单，由装配层的注入回调完成。
   /**
    * 收起全部（跨域组合，按设计 §4.1 第 148 行留在装配层）：
    * 列表域那棵交给它自己的 `clearExpanded()`，今日/日历两棵交给日期域。
@@ -522,16 +462,10 @@ function WorkbenchApp({ runtime, closePanel }: { runtime: WorkbenchRuntime; clos
   const todayStart = startOfDay(now)
   const todayEnd = new Date(todayStart); todayEnd.setDate(todayEnd.getDate() + 1)
   const todayPlan = bootstrap?.todayPlan ?? null
-  /**
-   * D17 / P4：日期域（今日视图 / 日历视图 / 右侧日期面板）的唯一所有者。
-   *
-   * 17 项 state、只读派生（候选快照 / 容量账本 / 报告锚点 / 周与月网格 / dayPanel）与域动作都收在
-   * `hooks/useDayWorkspace.ts`。调用点选在这里（原 `picked` 的声明处）是因为入参 `now` /
-   * `todayPlan` / `taskList.archivedTasks` 到这里都已可用；两个注入回调是反馈域的
-   * `setError` / `setNotice`，`refresh` 来自任务数据域（计划写入成功后必须重拉 bootstrap 才生效）。
-   */
+  // 今日与日历共用日期域。计划写入后由任务域刷新，反馈由注入的回调发出。
   const day = useDayWorkspace({
     view,
+    focus: appearance.layout === 'focus',
     now,
     tasks,
     archivedTasks: taskList.archivedTasks,
@@ -617,7 +551,7 @@ function WorkbenchApp({ runtime, closePanel }: { runtime: WorkbenchRuntime; clos
     walk(null, 0)
     return out
   }, [editDraft !== null, selected?.task.id, tasks])
-  // 日期域（D17/P4）：`weekDays` / `moveWeek` / `monthGrid` / `moveMonth` / `useDayPanelModel`
+  // 日期域（D17/P4）：`weekDays` / `monthGrid` / `moveCalendar` / `useDayPanelModel`
   // 调用 / dayTab 复位 effect 都已收进 hooks/useDayWorkspace.ts。
   /**
    * 两个入口**共用的一份面板 props**（今日与日历只差"哪一天"，而那已由 `dayPanel` 给出）。
@@ -731,13 +665,7 @@ function WorkbenchApp({ runtime, closePanel }: { runtime: WorkbenchRuntime; clos
   // 快速录入域（D17/P6-2）：投影函数（预填路径 / 来源提示 / 是否手动改过 / 建资料夹默认勾选）
   // 已收进 hooks/useWorkbenchQuickIntake.ts 的 `applyDecision` ——
   // 它与「打开弹窗」「不再记住这个目录」两处共用同一份投影，仍是唯一实现。
-  /**
-   * 打开「快速录入」：**跨域组合，归装配层**。
-   *
-   * 拆分前这是入口里的单个函数（工作区预填 + 清空输入 + 角色复位 + 技能复位 + 打开弹窗）。
-   * 两半分给两个域之后，这里只按原顺序拼起来：① 快速录入域的 `openIntake()`（预填判定 + 清空输入
-   * + 打开弹窗）；② AI 会话域的复位（角色 + 技能 + 重拉技能目录，见下方 `resetClarifyPicker`，P6-3）。
-   */
+  // 先为快速录入预填工作区并清空输入，再复位角色、技能及其目录。
   const openQuickEntry = (): void => {
     openIntake()
     // AI 会话域（D17/P6-3）：角色复位（AX-R07 的前提：默认必须是「未指定」）+ 技能复位 +
@@ -761,14 +689,11 @@ function WorkbenchApp({ runtime, closePanel }: { runtime: WorkbenchRuntime; clos
     .filter((s): s is DshSessionSummary => s !== undefined)
     .filter((s) => sessionQuery === '' || s.displayTitle.toLowerCase().includes(sessionQuery) || (s.cwd ?? '').toLowerCase().includes(sessionQuery))
 
-  /**
-   * D17 / P7-2：整个 JSX 已按「顶栏 / 提示层 / 主体 / 弹窗」四段搬进 `src/client/app/`。
-   * 四段在下面的顺序 = 搬迁前它们在 DOM 里的顺序（弹窗那两段刻意留在原地）。
-   * 装配层只剩「把域的结果捆成一束」这一件事 —— 每个组件只解构自己用到的字段。
-   */
+  // D17/P7-2 见 src/client/app/。顶栏、提示层、主体和弹窗按固定顺序共用装配参数。
   const assembly: WorkbenchAssembly = {
     nav, data, forms, detail, taskList, day, quick, ai,
     prefs, dir, busyApi, remindersApi, draftsApi, knowledge, ideas, feedback, experts,
+    appearance, chartVisibility,
     runtime, closePanel, loadModelModalityTable, aiSessionUsable,
     collapseAll, dayPanelProps, now, pendingCount, linkedSessionIds, sessionCandidates,
     sessionListSnapshot, reparentCandidates, workspaceChoices, openTask, openTaskById,
@@ -787,7 +712,7 @@ function WorkbenchApp({ runtime, closePanel }: { runtime: WorkbenchRuntime; clos
 
   return (
     <I18nProvider locale={uiLocale}>
-      <div className="wb-app">
+      <div ref={chartVisibility.attach} className="wb-app" data-wb-layout={appearance.layout} data-wb-skin={appearance.skin} data-wb-view={view}>
         <WorkbenchHeader {...assembly} />
         <WorkbenchOverlays {...assembly} />
         <WorkbenchBody {...assembly} />

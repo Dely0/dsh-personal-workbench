@@ -381,7 +381,7 @@ export function TaskDetailPane({
                 <div key={String(rv.id ?? i)} style={{ marginBottom: 10, paddingBottom: 10, borderBottom: '1px solid var(--wb-border-soft)' }}>
                   <MarkdownText text={String(rv.summary_md ?? '')} />
                   {existingKnowledge !== undefined
-                    ? <button className="wb-btn" style={{ marginTop: 6 }} onClick={() => { knowledge.openEntryById(existingKnowledge.id); setView('knowledge') }}><Icon name="book" />{t('✅ 已沉淀，打开知识条目')}</button>
+                    ? <button className="wb-btn" style={{ marginTop: 6 }} onClick={() => { knowledge.openEntry(existingKnowledge); setView('knowledge') }}><Icon name="book" />{t('✅ 已沉淀，打开知识条目')}</button>
                     : <button className="wb-btn" style={{ marginTop: 6 }} onClick={() => { knowledge.startCreate({ title: `复盘：${selected.task.title}`, contentMd: String(rv.summary_md ?? ''), kindCode: 'lesson', tags: '复盘', sourceTaskId: selected.task.id, sourceReviewId: reviewId, fileLink: '' }); setView('knowledge') }}><Icon name="book" />{t('💡 沉淀为经验')}</button>}
                 </div>
               )

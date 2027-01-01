@@ -17,12 +17,13 @@ import io
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 INDEX = os.path.join("src", "client", "index.tsx")
-TASK_DATA = os.path.join("src", "client", "hooks", "useTaskData.ts")
+TASK_REQUESTS = os.path.join("src", "client", "taskRequests.ts")
 SETTINGS = os.path.join("src", "client", "hooks", "useWorkbenchSettings.ts")
 EXIT_CHECK = os.path.join("scripts", "lib", "d17-p7a-exit-check.py")
 
@@ -45,9 +46,9 @@ MUTATIONS = [
     ),
     (
         "M-P7a-3 任务数据域的归档路由被改掉（请求形状脱离所有者）",
-        TASK_DATA,
-        "`/api/workbench/tasks/${id}/archive`",
-        "`/api/workbench/tasks/${id}/archived`",
+        TASK_REQUESTS,
+        "'/api/workbench/tasks/' + task.id + '/archive'",
+        "'/api/workbench/tasks/' + task.id + '/archived'",
         [EXIT_CHECK],
     ),
     (
@@ -79,13 +80,8 @@ def sha(path: str) -> str:
         return hashlib.sha256(fh.read()).hexdigest()
 
 
-def read(path: str) -> str:
-    with open(path, encoding="utf-8", newline="") as fh:
-        return fh.read().replace("\r\n", "\n")
-
-
 def write(path: str, text: str) -> None:
-    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+    with open(path, "w", encoding="utf-8", newline="") as fh:
         fh.write(text)
 
 
@@ -106,7 +102,9 @@ for p, h in sorted(baseline_sha.items()):
 failures = 0
 for name, path, old, new, targets in MUTATIONS:
     full = os.path.join(ROOT, path)
-    src = read(full)
+    # 仅匹配时统一换行。finally 还原原始字节，兼容 CRLF 和混合换行。
+    original = Path(full).read_bytes()
+    src = original.decode("utf-8").replace("\r\n", "\n")
     print(f"\n== {name} ==")
     if src.count(old) != 1:
         print(f"  ✖ ABORT：锚点命中 {src.count(old)} 次（要求 1 次）—— 源码结构变了，需要同步本脚本")
@@ -121,7 +119,7 @@ for name, path, old, new, targets in MUTATIONS:
             print(f"  ✖ 装回缺陷后**仍然全绿** → 这条修复没有任何断言在守（exit={codes}）")
             failures += 1
     finally:
-        write(full, src)
+        Path(full).write_bytes(original)
 
 # 还原自检：逐文件 sha256 必须与基线一致，且基线必须全绿
 restored_ok = True

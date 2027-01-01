@@ -64,6 +64,8 @@ export interface CapacityPlanItemView {
   title?: string
   minutes?: number
   effortDone?: boolean
+  taskStatusCode?: string
+  taskPriorityCode?: string
 }
 
 /**
@@ -127,7 +129,7 @@ export function toPlanCandidateTask(task: CapacityTask): PlanCandidateTask {
     priorityCode: task.priorityCode,
     effectiveDueAt: task.effectiveDueAt,
     estimatedMinutes: task.estimatedMinutes,
-    archived: task.archived === true ? true : false,
+    archived: task.archived,
     createdAt: task.createdAt,
   }
 }
@@ -151,6 +153,8 @@ export function computeTodayCapacity(input: ComputeTodayCapacityInput): Capacity
           title: item.title,
           minutes: item.minutes,
           effortDone: item.effortDone,
+          taskStatusCode: item.taskStatusCode,
+          taskPriorityCode: item.taskPriorityCode,
         })),
     planExists: plan !== null,
     planReadable: readable,

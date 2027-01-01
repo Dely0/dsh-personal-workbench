@@ -15,7 +15,7 @@ import {
 import { makeAiSessionRoutes } from './routes/ai-sessions.js'
 import { makeDraftRoutes } from './routes/drafts.js'
 import { makeExpertRoutes } from './routes/experts.js'
-import { isLoopbackRequest, readJsonBody, todayRange, writeJson } from './routes/helpers.js'
+import { isLoopbackRequest, publicDailyPlan, readJsonBody, todayRange, writeJson } from './routes/helpers.js'
 import { makeIdeaClusterRoutes } from './routes/idea-clusters.js'
 import { makeIdeaRoutes } from './routes/ideas.js'
 import { makeKnowledgeRoutes } from './routes/knowledge.js'
@@ -342,7 +342,6 @@ export function makeRoutes(db: DatabaseSync, deps: WorkbenchRouteDeps = {}): Web
          */
         const dayStartMs = Date.parse(start)
         const dayEndMs = Date.parse(end)
-        const planTaskIds = new Set((plan?.items ?? []).map((item) => item.taskId))
         /**
          * 「已安排」走 ADR0010 的子树继承口径（`dayPlacedIds`，全项目唯一判定）：
          * 非叶子任务要它子树内的叶子全排了才算已安排。这里虽然当前只用于统计卡的
@@ -366,19 +365,7 @@ export function makeRoutes(db: DatabaseSync, deps: WorkbenchRouteDeps = {}): Web
          * "计划里少了一条，又没人说"。现在缺失任务照样返回（`taskStatusCode: 'missing'`），
          * 由界面标注，容量也照它的快照计入已排（requirements §4.2、AX-C04）。
          */
-        const planTaskStatus = new Map(listTasks(db, { includeArchived: true }).map((task) => [task.id, task.archived === 1 ? 'archived' : task.statusCode]))
-        const planView = plan === undefined ? null : {
-          ...plan,
-          items: plan.items.map((item) => ({
-            taskId: item.taskId,
-            order: item.order,
-            title: item.title,
-            note: item.note,
-            minutes: item.minutes,
-            effortDone: item.effortDone,
-            taskStatusCode: planTaskStatus.get(item.taskId) ?? 'missing',
-          })),
-        }
+        const planView = publicDailyPlan(db, plan)
         writeJson(res, 200, {
           ok: true,
           dictionaries: listDictionaries(db),

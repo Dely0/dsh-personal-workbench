@@ -23,6 +23,7 @@ import type { ReactNode } from 'react'
 import { Icon } from './Icon.js'
 import { MarkdownText } from './MarkdownText.js'
 import { PlanPanel } from './PlanPanel.js'
+import type { CapacityLedger } from '../capacity.js'
 import { TaskTreeRows, countTaskTree, type PendingMap } from './TaskList.js'
 import type { DailyPlanView, Dict, Task, TaskReportView } from '../viewTypes.js'
 import { countTaskTreeBy, type TaskTreeNode } from '../taskFilterSort.js'
@@ -34,6 +35,13 @@ import { useI18n } from '../i18n.js'
 export type DayTab = DayPanelTabCode
 
 export interface DayPanelProps {
+  /** 今日新版与经典版共享同一棵计划树和编辑状态。 */
+  focus?: boolean
+  /** 日历只包裹已排清单。页签、任务树和编辑动作仍由这份面板持有。 */
+  renderPlan?: (content: ReactNode) => ReactNode
+  planTitle?: string
+  /** 今日直接使用容量卡的账本，其他日期由计划快照生成。 */
+  planLedger?: CapacityLedger
   /** 该日的本地日键（YYYY-MM-DD）——面包屑与只读判据都用它。 */
   day: string
   /** 是否"今天"（决定能不能结束当日投入、以及空态文案）。 */
@@ -113,6 +121,7 @@ export interface DayPanelProps {
 
 export function DayPanel(props: DayPanelProps): JSX.Element {
   const {
+    focus = false, planLedger,
     day, isToday, readOnly, extraTabsAvailable, tab, onTabChange, plan, candidateRows, promptInfo,
     planTree, overdueTree, unscheduledTree, doneTree,
     doneContextIds, overdueContextIds, unscheduledContextIds, planContextIds, groupSummaryOf,
@@ -124,7 +133,6 @@ export function DayPanel(props: DayPanelProps): JSX.Element {
   const { t } = useI18n()
 
   const reportAnchor = report.subTab === 'week' ? localDateString(startOfWeek(new Date(day))) : day
-  const doneCount = countTaskTreeBy(doneTree, (task: Task) => task.completedAt !== null)
   /**
    * 当前真正生效的页签：过去日期上「逾期」/「未排期」不存在，兜底到「计划」。
    * 用共享层的 `resolveDayPanelTab`（装配层把 state 收回来的落点与它**必须一致**）。
@@ -135,14 +143,11 @@ export function DayPanel(props: DayPanelProps): JSX.Element {
     (contextIds === undefined ? countTaskTree(tree) : countTaskTreeBy(tree, (task: Task) => !contextIds.has(task.id)))
 
   const tabDefs: Array<{ code: DayTab; label: string; icon: string; count: number }> = [
-    /**
-     * 「计划」页签的计数 = **真计划项**条数：分组行（父/祖先链）只作上下文，不计入
-     *（ADR0010：父任务自己不是计划项）。
-     */
+    // 计划树还包含到期、进行中的任务，和已排清单的项目数含义不同。
     { code: 'plan', label: t('计划'), icon: 'list', count: countMembers(planTree, planContextIds) },
     { code: 'overdue', label: t('逾期'), icon: 'bell', count: countMembers(overdueTree, overdueContextIds) },
     { code: 'unscheduled', label: t('未排期'), icon: 'calendar', count: countMembers(unscheduledTree, unscheduledContextIds) },
-    { code: 'done', label: t('已完成'), icon: 'check', count: doneCount },
+    { code: 'done', label: t('已完成'), icon: 'check', count: countMembers(doneTree, doneContextIds) },
     { code: 'report', label: t('报告'), icon: 'report', count: 0 },
   ]
   const visibleTabs = tabDefs.filter((def) => (isDayPanelExtraTab(def.code) ? extraTabsAvailable : true))
@@ -166,33 +171,43 @@ export function DayPanel(props: DayPanelProps): JSX.Element {
    */
   const showScheduleAction = isToday && onScheduleToday !== undefined
     && (activeTab === 'overdue' || activeTab === 'unscheduled')
+  const inlineTools = focus && plan !== null && plan.readable !== false
+  const renderPlan = props.renderPlan ?? ((content: ReactNode) => content)
+  const planTools = (
+    <span className="wb-plan-tools" style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: inlineTools ? 0 : 8, flexWrap: 'wrap' }}>
+      {readOnly
+        ? <span style={{ fontSize: 12, color: 'var(--wb-ink-3)' }}>{t('过去日期只读；如需为今天/未来排期，请选择今天或之后的日期。')}</span>
+        : <button type="button" className="wb-btn primary" disabled={busy} onClick={onSort}><Icon name="sparkles" />{inlineTools ? t('AI 调整') : plan !== null ? (isToday ? t('继续编辑今日计划') : t('继续编辑该日计划')) : (isToday ? t('AI 智能排序') : t('AI 智能排序（{day}）', { day }))}</button>}
+      {(!focus || !readOnly) && <span className="wb-plan-confirm" style={{ fontSize: 12, color: 'var(--wb-ink-3)' }}>{t('确认后应用')}</span>}
+      {promptInfo.truncated && <span style={{ fontSize: 12, color: 'var(--wb-ink-2)' }} role="status">{promptInfo.notice}</span>}
+    </span>
+  )
 
   return (
     <>
       {/* 任务页签（计划/逾期/未排期）+ 已完成 + 报告 —— 今日与日历共用同一份（ADR0001） */}
-      <div className="wb-segmented wb-sub-segmented" data-day-tabs>
+      <div className="wb-segmented wb-sub-segmented" data-day-tabs data-focus-tabs={focus || undefined}>
         {visibleTabs.map((def) => (
-          <button key={def.code} className={`wb-seg ${activeTab === def.code ? 'on' : ''}`} onClick={() => onTabChange(def.code)}>
+          <button type="button" key={def.code} className={`wb-seg ${activeTab === def.code ? 'on' : ''}`} aria-pressed={activeTab === def.code} onClick={() => onTabChange(def.code)}>
             <Icon name={def.icon} />{def.label}{def.code !== 'report' && <span className="count">{def.count}</span>}
           </button>
         ))}
       </div>
 
-      {activeTab === 'plan' && (
+      {activeTab === 'plan' && renderPlan(
         <>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
-            {readOnly
-              ? <span style={{ fontSize: 12, color: '#999' }}>{t('过去日期只读；如需为今天/未来排期，请选择今天或之后的日期。')}</span>
-              : <button className="wb-btn primary" disabled={busy} onClick={onSort}><Icon name="sparkles" />{plan !== null ? (isToday ? t('继续编辑今日计划') : t('继续编辑该日计划')) : (isToday ? t('AI 智能排序') : t('AI 智能排序（{day}）', { day }))}</button>}
-            <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary)' }}>{t('确认后应用')}</span>
-            {/* 候选被截断时必须当场说出来：不给"全量排序"的假印象（需求 §5.1） */}
-            {promptInfo.truncated && <span style={{ fontSize: 12, color: '#d9a03f' }} role="status">{promptInfo.notice}</span>}
-          </div>
+          {!inlineTools && planTools}
           {plan !== null && (
             <PlanPanel
+              key={day}
               plan={plan}
               tasks={tasks}
-              title={isToday ? t('今日计划 · {date}', { date: plan.planDate }) : t('{date} 计划', { date: plan.planDate })}
+              dicts={dicts}
+              planLedger={planLedger}
+              headerTools={inlineTools ? planTools : undefined}
+              focus={focus}
+              onOpen={onOpen}
+              title={props.planTitle ?? (inlineTools ? t('已排清单') : isToday ? t('今日计划 · {date}', { date: plan.planDate }) : t('{date} 计划', { date: plan.planDate }))}
               canEdit={!readOnly}
               candidateTasks={candidateRows}
               canEndEffort={isToday}
@@ -255,6 +270,7 @@ export function DayPanel(props: DayPanelProps): JSX.Element {
         </div>
       ) : (
         <div className="wb-list" data-day-tree={activeTab}>
+          {focus && activeTab === 'plan' && <h4 className="wb-plan-related">{t('当日相关')}</h4>}
           <TaskTreeRows
             roots={roots}
             depth={0}

@@ -43,6 +43,9 @@ export type UseIdeasResult = {
   ideas: Idea[]
   clusters: IdeaClusterView[]
   tab: IdeasTab
+  folder: IdeaClusterView | null
+  browseFolder: (id: string) => void
+  visibleCards: IdeaCardItem[]
   /** 切页签：同时按原语义清掉"另一个"选择（见 `changeTab`）。 */
   setTab: (tab: IdeasTab) => void
   query: string
@@ -75,6 +78,7 @@ export type UseIdeasResult = {
     startEdit: (idea: Idea) => void
     patchDraft: (patch: Partial<IdeaDraft>) => void
     closeDraft: () => void
+    closeDetail: () => void
     saveDraft: (input: { title: string; contentMd: string; kindCode: string; tags: string[] }) => void
     deleteIdea: (id: string) => void
     saveFolder: () => void
@@ -89,6 +93,8 @@ export function useIdeas({ activeView, setError, setNotice }: UseIdeasInput): Us
   const [ideas, setIdeas] = useState<Idea[]>([])
   const [clusters, setClusters] = useState<IdeaClusterView[]>([])
   const [tab, setTabState] = useState<IdeasTab>('ideas')
+  // 浏览范围与详情互相独立，关闭成员详情后仍在原文件夹。
+  const [folderId, setFolderId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('')
   const [pickedIds, setPickedIds] = useState<Set<string>>(new Set())
@@ -99,7 +105,7 @@ export function useIdeas({ activeView, setError, setNotice }: UseIdeasInput): Us
   const [folderForm, setFolderForm] = useState<IdeaFolderForm | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
 
-  const load = useCallback(async (): Promise<void> => {
+  const load = useCallback(async (current: () => boolean): Promise<void> => {
     const params = new URLSearchParams()
     if (query.trim() !== '') params.set('q', query.trim())
     if (kind !== '') params.set('kind_code', kind)
@@ -108,11 +114,26 @@ export function useIdeas({ activeView, setError, setNotice }: UseIdeasInput): Us
       api<{ ideas: Idea[] }>(`/api/workbench/ideas${qs === '' ? '' : `?${qs}`}`),
       api<{ clusters: IdeaClusterView[] }>('/api/workbench/idea-clusters'),
     ])
+    if (!current()) return
     setIdeas(ideasRes.ideas); setClusters(clustersRes.clusters)
+    setFolderId(id => clustersRes.clusters.some(folder => folder.id === id) ? id : null)
+    setSelectedCluster(prev => prev && (clustersRes.clusters.find(item => item.id === prev.id) ?? null))
+    setSelectedIdea(prev => {
+      if (!prev) return null
+      // 文件夹详情可能打开搜索结果之外的成员。
+      return ideasRes.ideas.find(item => item.id === prev.id)
+        ?? clustersRes.clusters.flatMap(cluster => cluster.ideas).find(item => item.id === prev.id)
+        ?? (qs ? prev : null)
+    })
   }, [query, kind])
   useEffect(() => {
-    if (activeView === 'ideas') void load().catch(() => undefined)
-  }, [activeView, load, refreshKey])
+    if (activeView !== 'ideas') return
+    let current = true
+    void load(() => current).catch((error: unknown) => {
+      if (current) setError(error instanceof Error ? error.message : String(error))
+    })
+    return () => { current = false }
+  }, [activeView, load, refreshKey, setError])
 
   /** 点子卡片网格的入参：附上"属于哪些文件夹"，组件不自己去翻 ideaClusters。 */
   const cardItems = useMemo<IdeaCardItem[]>(() => ideas.map((idea) => ({
@@ -129,6 +150,21 @@ export function useIdeas({ activeView, setError, setNotice }: UseIdeasInput): Us
     const filed = new Set(clusters.flatMap((cluster) => cluster.ideas.map((idea) => idea.id)))
     return ideas.filter((idea) => !filed.has(idea.id))
   }, [ideas, clusters])
+
+  const folder = tab === 'clusters' ? clusters.find(cluster => cluster.id === folderId) ?? null : null
+  const visibleCards = useMemo(() => {
+    if (tab === 'unfiled') return cardItems.filter(card => card.clusterIds.length === 0)
+    return folder ? cardItems.filter(card => card.clusterIds.includes(folder.id)) : cardItems
+  }, [cardItems, folder, tab])
+
+  // 从文件夹信息打开的成员也能参与头脑风暴，列表搜索无需扩大范围。
+  const allIdeas = useMemo(() => {
+    if (!selectedIdea && !selectedCluster) return ideas
+    const entries = new Map(ideas.map(idea => [idea.id, idea]))
+    for (const member of selectedCluster?.ideas ?? []) entries.set(member.id, member)
+    if (selectedIdea) entries.set(selectedIdea.id, selectedIdea)
+    return [...entries.values()]
+  }, [ideas, selectedIdea, selectedCluster])
 
   const refresh = useCallback((): void => { setRefreshKey((value) => value + 1) }, [])
 
@@ -154,6 +190,7 @@ export function useIdeas({ activeView, setError, setNotice }: UseIdeasInput): Us
   const changeTab = useCallback((next: IdeasTab): void => {
     if (next === 'clusters') setSelectedIdea(null)
     else setSelectedCluster(null)
+    setFolderId(null)
     setTabState(next)
   }, [])
   /** 卡片网格点开（原写法是 find + 找不到就早退，连 selectedCluster 都不清）。 */
@@ -174,12 +211,16 @@ export function useIdeas({ activeView, setError, setNotice }: UseIdeasInput): Us
   const saveDraft = useCallback((input: { title: string; contentMd: string; kindCode: string; tags: string[] }): void => {
     const payload = { title: input.title, contentMd: input.contentMd, kindCode: input.kindCode, tags: input.tags }
     const isEdit = editId !== null
-    void api(isEdit ? `/api/workbench/ideas/${editId}` : '/api/workbench/ideas', {
+    void api<{ idea: Idea }>(isEdit ? `/api/workbench/ideas/${editId}` : '/api/workbench/ideas', {
       method: isEdit ? 'PATCH' : 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload),
     })
-      .then(() => { setDraft(null); setEditId(null); setRefreshKey((v) => v + 1); setNotice(isEdit ? '点子已更新' : '点子已保存') })
+      .then(({ idea }) => {
+        if (isEdit) setSelectedIdea(prev => prev?.id === idea.id ? idea : prev)
+        setDraft(null); setEditId(null); setRefreshKey(v => v + 1)
+        setNotice(isEdit ? '点子已更新' : '点子已保存')
+      })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
   }, [editId, setError, setNotice])
 
@@ -243,7 +284,7 @@ export function useIdeas({ activeView, setError, setNotice }: UseIdeasInput): Us
         refresh()
         return api<{ cluster: IdeaClusterView }>(`/api/workbench/idea-clusters/${clusterId}`)
       })
-      .then((res) => setSelectedCluster(res.cluster))
+      .then((res) => setSelectedCluster(prev => prev?.id === clusterId ? res.cluster : prev))
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
   }, [refresh, setError])
 
@@ -269,11 +310,14 @@ export function useIdeas({ activeView, setError, setNotice }: UseIdeasInput): Us
 
   return {
     ideas, clusters, tab, setTab: changeTab, query, setQuery, kind, setKind,
+    folder, visibleCards,
+    browseFolder: (id) => { changeTab('clusters'); setFolderId(id); setSelectedCluster(null) },
     pickedIds, togglePick, selectedIdea, selectedCluster, draft, editId, folderForm,
-    cardItems, unfiledIdeas, allIdeas: ideas,
+    cardItems, unfiledIdeas, allIdeas,
     setFolderForm, patchFolderForm,
     actions: {
       refresh, openIdeaById, openIdea, openCluster, startCreate, startEdit, patchDraft, closeDraft,
+      closeDetail: () => { closeDraft(); setSelectedIdea(null); setSelectedCluster(null) },
       saveDraft, deleteIdea, saveFolder, deleteFolder, fileIdeaInto, unfileIdeaFrom, mergeFolderInto,
     },
   }

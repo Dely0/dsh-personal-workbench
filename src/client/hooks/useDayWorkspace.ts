@@ -4,13 +4,13 @@
  * 拆分前这些 state / 派生 / 动作散在 `src/client/index.tsx` 的 `WorkbenchApp` 里（今日视图、日历视图
  * 与右侧日期面板三处共用）。本 hook 收口的是**日期与计划/报告这一域**：
  *
- * - 17 项 state：`capacityEdit` / `capacityExpanded` / `reportSubTab` / `currentReport` / `reportSession` /
- *   `pickedPlan` / `pickedPlanSession` / `planRefreshKey` / `reportRefreshKey` / `todayPlanSession` /
- *   `todayExpanded` / `calendarExpanded` / `picked` / `addingPlanTaskId` / `cursor` / `calMode` / `dayTab`。
+ * - 状态包括 `capacityEdit` / `capacityExpanded` / `reportSubTab` / `loadedReport` /
+ *   `loadedPlan` / `pickedPlanSession` / `planRefreshKey` / `reportRefreshKey` / `todayPlanSession` /
+ *   `todayExpanded` / `calendarExpanded` / `picked` / `addingPlanTaskId` / `browsedDate` / `calMode` / `dayTab`。
  * - 只读派生：`pickedAnchor` / `reportAnchor` / `reportScope` / `todayAnchor` / `thisWeekAnchor` / `reportIsFuture` /
  *   `weekDays` / `monthGrid` / `capacity` / `planCandidateInfo` / 两个截断提示 / 两份候选行 / `dayPanel`。
  * - 域动作：`addTaskToPlan` / `patchPlanItem` / `savePlan` / `clearPlan` / `deleteReport` /
- *   `toggleTodayExpanded` / `toggleCalendarExpanded` / `moveWeek` / `moveMonth` / 一组语义化 setter /
+ *   `toggleTodayExpanded` / `toggleCalendarExpanded` / `moveCalendar` / `goToday` / 一组语义化 setter /
  *   `bumpPlanRefresh` / `bumpReportRefresh`。
  *
  * ## 刻意**不**拥有的东西（跨域，按设计 §5 由装配层组合或注入）
@@ -39,7 +39,7 @@ import { buildPlanPrompt, type PlanPromptPayload } from '../dailyPlanPrompt.js'
 import { resolveDayPanelTab } from '../../shared/dailyPlanPolicy.js'
 // ⚠️ 这三个日历口径的纯助手**必须**用 `format.ts` 里的共享实现：`startOfWeek` 是**周一**为首日
 // （`- ((getDay()+6)%7)`），自己另写一份（周日首日）会让周导航与报告锚点整体偏移一天。
-import { localDateString, startOfDay, startOfWeek } from '../format.js'
+import { localDateString, shiftCalendarDate, startOfDay, startOfWeek } from '../format.js'
 import type { CapacityLedger } from '../capacity.js'
 import type { DayTab } from '../components/DayPanel.js'
 import type { DailyPlanView, Task, TaskReportView } from '../viewTypes.js'
@@ -51,6 +51,8 @@ export type ReportSubTab = 'day' | 'week'
 export type UseDayWorkspaceInput = {
   /** 当前视图：报告锚点与"要不要拉报告"的闸门都按它判断（`today` 用今天，`calendar` 用选中日）。 */
   view: WorkbenchView
+  /** 新版日期格和详情始终使用同一个选中日。 */
+  focus?: boolean
   /** 渲染期的"现在"。刻意**不进** memo 依赖数组 —— 依赖用 `capacityTodayKey(now)`（见 `capacity` 注释）。 */
   now: Date
   tasks: Task[]
@@ -82,13 +84,12 @@ export type UseDayWorkspaceActions = {
   toggleCalendarExpanded: (taskId: string) => void
   /** 收起今日与日历两棵树（列表域那棵由它自己的 `clearExpanded()` 负责，见装配层的 `collapseAll`）。 */
   collapseExpanded: () => void
-  moveWeek: (delta: number) => void
-  moveMonth: (delta: number) => void
+  moveCalendar: (delta: number) => void
+  goToday: () => void
   setCapacityEdit: (value: string | null) => void
   setCapacityExpanded: (expanded: boolean) => void
   setReportSubTab: (tab: ReportSubTab) => void
   setPicked: (date: Date) => void
-  setCursor: (date: Date) => void
   setCalMode: (mode: 'week' | 'month') => void
   setDayTab: (tab: DayTab) => void
   /** 让日历选中日的计划重新拉取（草稿落盘后的跨域刷新用）。 */
@@ -141,9 +142,13 @@ export function useDayWorkspace(input: UseDayWorkspaceInput): UseDayWorkspaceRes
   /** 「规则与账本」面板是否展开（纯展示态，不影响任何计算）。 */
   const [capacityExpanded, setCapacityExpanded] = useState(false)
   const [reportSubTab, setReportSubTab] = useState<ReportSubTab>('day')
-  const [currentReport, setCurrentReport] = useState<TaskReportView | null>(null)
-  const [reportSession, setReportSession] = useState<{ sessionId: string } | null>(null)
-  const [pickedPlan, setPickedPlan] = useState<DailyPlanView | null>(null)
+  const [loadedReport, setLoadedReport] = useState<{
+    period: ReportSubTab
+    anchor: string
+    report: TaskReportView | null
+    session: { sessionId: string } | null
+  } | null>(null)
+  const [loadedPlan, setPickedPlan] = useState<DailyPlanView | null>(null)
   const [pickedPlanSession, setPickedPlanSession] = useState<{ sessionId: string } | null>(null)
   const [planRefreshKey, setPlanRefreshKey] = useState(0)
   const [reportRefreshKey, setReportRefreshKey] = useState(0)
@@ -158,6 +163,7 @@ export function useDayWorkspace(input: UseDayWorkspaceInput): UseDayWorkspaceRes
    */
   const [picked, setPicked] = useState<Date>(() => startOfDay(now))
   const pickedAnchor = localDateString(picked)
+  const pickedPlan = loadedPlan?.planDate === pickedAnchor ? loadedPlan : null
 
   const toggleTodayExpanded = (id: string): void => setTodayExpanded((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next })
   const toggleCalendarExpanded = (id: string): void => setCalendarExpanded((prev) => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next })
@@ -396,8 +402,8 @@ export function useDayWorkspace(input: UseDayWorkspaceInput): UseDayWorkspaceRes
   const deleteReport = async (report: TaskReportView): Promise<void> => {
     try {
       await api(`/api/workbench/reports/${report.periodCode}/${report.periodStart}`, { method: 'DELETE' })
-      setCurrentReport(null)
-      setReportSession(null)
+      setLoadedReport(prev => prev?.report?.id === report.id ? null : prev)
+      setReportRefreshKey(v => v + 1)
       await refresh()
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e))
@@ -405,7 +411,8 @@ export function useDayWorkspace(input: UseDayWorkspaceInput): UseDayWorkspaceRes
   }
 
   // 周/月日历
-  const [cursor, setCursor] = useState<Date>(() => startOfWeek(now))
+  // 经典版可只翻页不改详情。新版只从 picked 派生日期范围，防止切版后列表与详情错位。
+  const [browsedDate, setBrowsedDate] = useState<Date>(() => startOfDay(now))
   const [calMode, setCalMode] = useState<'week' | 'month'>('week')
   const [dayTab, setDayTab] = useState<DayTab>('plan')
   /**
@@ -415,6 +422,10 @@ export function useDayWorkspace(input: UseDayWorkspaceInput): UseDayWorkspaceRes
   const reportAnchor = reportSubTab === 'week'
     ? localDateString(startOfWeek(view === 'today' ? now : picked))
     : localDateString(view === 'today' ? now : picked)
+  // 切换周期后的第一次渲染也不能暴露上个周期的删除按钮或会话。
+  const loaded = loadedReport?.period === reportSubTab && loadedReport.anchor === reportAnchor ? loadedReport : null
+  const currentReport = loaded?.report ?? null
+  const reportSession = loaded?.session ?? null
   const reportScope = reportSubTab === 'week' ? 'week_report' : 'day_report'
   const todayAnchor = localDateString(new Date())
   const thisWeekAnchor = localDateString(startOfWeek(new Date()))
@@ -425,15 +436,20 @@ export function useDayWorkspace(input: UseDayWorkspaceInput): UseDayWorkspaceRes
      * 报告的加载跟着**面板选中的那一天**走（批次2 D15）：报告页签现在今日/日历都有，
      * 所以闸门从「必须是日历视图」改成「必须是报告页签」——仍然不许未来日期拉报告（只做复盘）。
      */
-    if (view !== 'today' && view !== 'calendar') { setCurrentReport(null); setReportSession(null); return }
-    if (dayTab !== 'report' || reportIsFuture) {
-      setCurrentReport(null); setReportSession(null)
+    if ((view !== 'today' && view !== 'calendar') || dayTab !== 'report' || reportIsFuture) {
+      setLoadedReport(null)
       return
     }
+    let current = true
     void Promise.all([
       api<{ report: TaskReportView | null }>(`/api/workbench/reports/${reportSubTab}/${reportAnchor}`),
       api<{ session: { sessionId: string } | null }>(`/api/workbench/ai-sessions?scope_code=${reportScope}&anchor=${reportAnchor}`),
-    ]).then(([rep, sess]) => { setCurrentReport(rep.report); setReportSession(sess.session) }).catch(() => { setCurrentReport(null); setReportSession(null) })
+    ]).then(([{ report }, { session }]) => {
+      if (!current) return
+      const matches = report?.periodCode === reportSubTab && report.periodStart === reportAnchor
+      setLoadedReport({ period: reportSubTab, anchor: reportAnchor, report: matches ? report : null, session })
+    }).catch(() => { if (current) setLoadedReport(null) })
+    return () => { current = false }
   }, [view, dayTab, reportSubTab, reportAnchor, reportIsFuture, reportRefreshKey])
 
   useEffect(() => {
@@ -448,21 +464,35 @@ export function useDayWorkspace(input: UseDayWorkspaceInput): UseDayWorkspaceRes
       setPickedPlan(null); setPickedPlanSession(null)
       return
     }
+    let current = true
     void Promise.all([
       api<{ plan: DailyPlanView | null }>(`/api/workbench/plans?date=${pickedAnchor}`),
       api<{ session: { sessionId: string } | null }>(`/api/workbench/ai-sessions?scope_code=daily_plan&anchor=${pickedAnchor}`),
-    ]).then(([planRes, sessionRes]) => { setPickedPlan(planRes.plan); setPickedPlanSession(sessionRes.session) }).catch(() => { setPickedPlan(null); setPickedPlanSession(null) })
+    ]).then(([planRes, sessionRes]) => {
+      if (!current) return
+      setPickedPlan(planRes.plan)
+      setPickedPlanSession(sessionRes.session)
+    }).catch(() => {
+      if (!current) return
+      setPickedPlan(null)
+      setPickedPlanSession(null)
+    })
+    return () => { current = false }
   }, [view, dayTab, pickedAnchor, planRefreshKey])
   void pickedPlanSession
 
+  const anchor = input.focus ? picked : browsedDate
+  const cursor = calMode === 'week' ? startOfWeek(anchor) : new Date(anchor.getFullYear(), anchor.getMonth(), 1)
   const weekDays = Array.from({ length: 7 }, (_, i) => { const d = new Date(cursor); d.setDate(d.getDate() + i); return d })
-  const moveWeek = (delta: number): void => { const d = new Date(cursor); d.setDate(d.getDate() + delta * 7); setCursor(startOfWeek(d)) }
+  const browse = (date: Date): void => {
+    setBrowsedDate(date)
+    if (input.focus) setPicked(date)
+  }
   const monthGrid = (() => {
     const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1)
     const start = startOfWeek(first)
     return Array.from({ length: 42 }, (_, i) => { const d = new Date(start); d.setDate(d.getDate() + i); return d })
   })()
-  const moveMonth = (delta: number): void => setCursor(new Date(cursor.getFullYear(), cursor.getMonth() + delta, 1))
 
   /**
    * 日期面板的数据层（批次2 D15）：派生全部收在 `dayPanelModel.ts#useDayPanelModel` 里，
@@ -537,14 +567,19 @@ export function useDayWorkspace(input: UseDayWorkspaceInput): UseDayWorkspaceRes
       toggleTodayExpanded,
       toggleCalendarExpanded,
       collapseExpanded,
-      moveWeek,
-      moveMonth,
+      moveCalendar: delta => browse(shiftCalendarDate(anchor, calMode, delta)),
+      goToday: () => browse(startOfDay(now)),
       setCapacityEdit,
       setCapacityExpanded,
       setReportSubTab,
-      setPicked,
-      setCursor,
-      setCalMode,
+      setPicked: date => {
+        setPicked(date)
+        if (input.focus) setBrowsedDate(date)
+      },
+      setCalMode: mode => {
+        if (mode !== calMode) setBrowsedDate(picked)
+        setCalMode(mode)
+      },
       setDayTab,
       bumpPlanRefresh,
       bumpReportRefresh,

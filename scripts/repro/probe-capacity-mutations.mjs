@@ -78,7 +78,7 @@ const MUTATIONS = [
   {
     name: 'S5 关闭任务不再标记（taskClosed 恒 false，账本看不出已完成/已归档）',
     file: SHARED,
-    from: '        taskClosed: task !== undefined && !isOpenTask({ statusCode: task.statusCode, archived: archivedFlag(task.archived) }),',
+    from: "        taskClosed: !taskMissing && !isOpenTask({ statusCode, archived: statusCode === 'archived' ? 1 : 0 }),",
     to: '        taskClosed: false,',
     tests: CAPACITY_TESTS,
   },
@@ -120,8 +120,8 @@ const MUTATIONS = [
   {
     name: 'S11 计划行的优先级档位写死 p0（不再按任务真实优先级）',
     file: SHARED,
-    from: "        band: candidateBand(task?.priorityCode ?? 'p3'),",
-    to: "        band: 'p0',",
+    from: '        band,\n        statusCode,',
+    to: "        band: 'p0',\n        statusCode,",
     tests: CAPACITY_TESTS,
   },
   {
@@ -190,8 +190,8 @@ const MUTATIONS = [
   {
     name: 'P3 面板把逾期开关的勾选态写死 false（开关变成假控件：点了不勾）',
     file: PANEL,
-    from: '              checked={includeOverdue}',
-    to: '              checked={false}',
+    from: '                checked={includeOverdue}',
+    to: '                checked={false}',
     tests: PANEL_TESTS,
   },
 ]

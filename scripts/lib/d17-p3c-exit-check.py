@@ -36,6 +36,7 @@ def strip_comments(s):
 INDEX = load("src/client/index.tsx")
 HOOK = load("src/client/hooks/useTaskForms.ts")
 TASK_DATA_HOOK = load("src/client/hooks/useTaskData.ts")
+REQUESTS = strip_comments(load("src/client/taskRequests.ts"))
 VIEW = load("src/client/views/TaskFormModal.tsx")
 PANE = load("src/client/views/TaskDetailPane.tsx")
 
@@ -68,14 +69,14 @@ def bare(src, name):
     return len(re.findall(r"(?<![\w.])" + re.escape(name) + r"\b", strip_comments(src)))
 
 
-STATES = ["showForm", "subtaskParent", "editDraft", "formWorkspace"]
+STATES = ["createForm", "subtaskForm", "editDraft", "formWorkspace"]
 
 print("1) 入口不再自己创建表单域状态；只经 forms 取用，且不出现裸 setter 名")
-for st in STATES:
+for st in STATES + ["showForm", "subtaskParent"]:
     hits = len(re.findall(r"const \[" + st + r",", INDEX))
     check(hits == 0, f"index.tsx 不再自己 useState {st}（命中 {hits}）")
 # 这四个 setter 名在入口一次都不该裸出现（只能经 forms.actions.* 走）
-for name in ["setShowForm", "setEditDraft", "setSubtaskParent", "setFormWorkspace", "patchDraft"]:
+for name in ["setShowForm", "setCreateForm", "setSubtaskForm", "setEditDraft", "setSubtaskParent", "setFormWorkspace", "patchDraft"]:
     hits = bare(INDEX, name)
     check(hits == 0, f"index.tsx 完全不裸用 {name}（命中 {hits}）")
 check("const forms = useTaskForms()" in INDEX, "useTaskForms 顶层无条件调用（hook 次序不变）")
@@ -131,12 +132,16 @@ check(len(re.findall(r"export function \w*Modal", strip_comments(VIEW))) == 2,
 check("if (!open) return null" in view_code, "新建弹窗的开关收进组件内部（if (!open) return null）")
 patches = len(re.findall(r"onPatchDraft\(\{", view_code))
 check(patches == 12, f"编辑弹窗 12 个字段都走 onPatchDraft（命中 {patches}）")
-# 模式 3：`setShowForm` 原先有两个语义不同的调用点，收成两个动作后不许再合并
+# 模式 3：新建开关、提交成功后的关闭是不同动作。提交只能关闭同一次打开的表单。
 toggle_body = HOOK[HOOK.index("const toggleCreate"):HOOK.index("const closeCreate")]
 close_body = HOOK[HOOK.index("const closeCreate"):HOOK.index("const openEdit")]
-check("setShowForm((v) => !v)" in toggle_body, "toggleCreate 是开关语义（逐字与拆分前一致）")
-check("setShowForm(false)" in close_body, "closeCreate 是关闭语义")
-check("(v) => !v" not in close_body, "closeCreate 不许写成开关（模式 3：同名不同语义不许合并）")
+check("setCreateForm((current) => current === null ? instance : null)" in toggle_body, "新建在关闭和新实例之间切换")
+check("setCreateForm((current) => current === createForm ? null : current)" in close_body,
+      "关闭只对当次弹窗生效，旧请求不能关闭重开的弹窗")
+check("setSubtaskForm((current) => current === subtaskForm ? null : current)" in HOOK,
+      "子任务表单也保护同父重开")
+check("showForm: createForm !== null" in HOOK and "subtaskParent: subtaskForm?.parent ?? null" in HOOK,
+      "表单实例仍对外提供原本的布尔开关与父任务")
 check(len(re.findall(r"prev === null \? prev : \{ \.\.\.prev,", strip_comments(HOOK))) == 1,
       "null-safe 展开在 hook 里恰好一处（patchDraft）")
 # 入口 + 两个视图里都不该再有逐字段的裸展开
@@ -145,16 +150,15 @@ for label, src in [("index.tsx", INDEX), ("TaskFormModal.tsx", VIEW), ("TaskDeta
     check(hits == 0, f"{label} 不再写逐字段的 setEditDraft 展开（命中 {hits}）")
 
 print("6) 两个请求本体的 owner（P7-1 起：请求形状归域，装配层留用例入口）")
-# ⚠️ 判据跟着 owner 走（D17/P7-1 口径修正）：`createTask` 的 payload 拼接与 POST 已从入口收进
-# src/client/hooks/useTaskData.ts —— ADR-0008 结构硬门要求 `WorkbenchApp` 体内 0 业务请求。
-# 入口仍保留同名动作（从 hook 解构）：视图侧 `onSubmit={createTask}` 与「只收 FormData」都没变。
+# 入口只装配，任务数据域接收表单，任务请求模块负责构造数据并发起 POST。
 check("const createTask = async (form: FormData): Promise<void> =>" in TASK_DATA_HOOK
       and "const createTask = async (form: FormData): Promise<void> =>" not in INDEX,
       "createTask 收 FormData 的请求本体在 useTaskData.ts，入口不再有第二份")
 check("onSubmit={createTask}" in UI_DIALOGS, "仍把 createTask 交给新建弹窗（onSubmit 原文未变；P7-2 起在 app/WorkbenchDialogs.tsx）")
 check("const saveEditDraft = async (): Promise<void> =>" in INDEX, "saveEditDraft 仍在装配层")
-check("'/api/workbench/tasks'" in TASK_DATA_HOOK and "'/api/workbench/tasks'" not in INDEX,
-      "POST /api/workbench/tasks 的 owner 是 useTaskData.ts（P7-1 归域），入口体内已无 api(")
+check("commands.createTask(form, onTaskCreated)" in TASK_DATA_HOOK
+      and "'/api/workbench/tasks'" in REQUESTS and "'/api/workbench/tasks'" not in INDEX,
+      "新建回调交给任务请求模块，入口没有 POST 路由")
 check(view_code.count("/api/workbench") == 0, "视图里不出现任何接口路由字面量")
 check("estimateRangeMessage(DEFAULT_ESTIMATE_MINUTES)" in INDEX,
       "耗时客户端校验仍在装配层（错误提示不下沉到视图）")
@@ -163,7 +167,7 @@ check("{ ...task, estimatedMinutes, allDay: editDraft.allDay }" in INDEX,
 
 print("7) 结构指纹：搬迁没有丢 DOM/退化成空壳")
 for marker, n in [('id="wb-new-task-form"', 1), ('name="workspacePath"', 1), ('wb-form"', 2),
-                  ("（顶层）", 1), ("父任务", 3), ("\\u00a0", 1), ("AI 策略", 1),
+                  ("（顶层）", 1), ("t('父任务')", 1), ("value={draft.parentId}", 1), ("\\u00a0", 1), ("AI 策略", 1),
                   ("重复：由模板任务管理", 1), ("wb-form-panel", 0)]:
     hits = len(re.findall(re.escape(marker), view_code))
     check(hits == n, f'{marker} 出现 {n} 次（命中 {hits}）')

@@ -30,10 +30,10 @@ EXIT_CHECK = "scripts/lib/d17-p7b-exit-check.py"
 
 ASSEMBLY_HEAD = "  const assembly: WorkbenchAssembly = {\n"
 FOUR_LINES = (
-    "      <WorkbenchHeader {...assembly} />\n"
-    "      <WorkbenchOverlays {...assembly} />\n"
-    "      <WorkbenchBody {...assembly} />\n"
-    "      <WorkbenchDialogs {...assembly} />\n"
+    "        <WorkbenchHeader {...assembly} />\n"
+    "        <WorkbenchOverlays {...assembly} />\n"
+    "        <WorkbenchBody {...assembly} />\n"
+    "        <WorkbenchDialogs {...assembly} />\n"
 )
 OVERLAYS_DECL = "export function WorkbenchOverlays(props: WorkbenchAssembly): JSX.Element {\n"
 BODY_DECL = "export function WorkbenchBody(props: WorkbenchAssembly): JSX.Element {\n"
@@ -46,32 +46,32 @@ MUTATIONS = [
     (
         "M-P7b-1 入口把主体那一整段 JSX 拿回来（JSX 回流入口）",
         INDEX,
-        "      <WorkbenchBody {...assembly} />\n",
-        "      <div className=\"wb-body\">{/* 回流 */}</div>\n",
+        "        <WorkbenchBody {...assembly} />\n",
+        "        <div className=\"wb-body\">{/* 回流 */}</div>\n",
         [EXIT_CHECK],
     ),
     (
         "M-P7b-2 入口漏掉弹窗那一段（四段少一段）",
         INDEX,
-        "      <WorkbenchDialogs {...assembly} />\n",
-        "      {/* 弹窗整段丢失 */}\n",
+        "        <WorkbenchDialogs {...assembly} />\n",
+        "        {/* 弹窗整段丢失 */}\n",
         [EXIT_CHECK],
     ),
     (
         "M-P7b-3 四段顺序被改（弹窗提到提示层之前，DOM 层叠顺序变了）",
         INDEX,
         FOUR_LINES,
-        "      <WorkbenchHeader {...assembly} />\n"
-        "      <WorkbenchDialogs {...assembly} />\n"
-        "      <WorkbenchOverlays {...assembly} />\n"
-        "      <WorkbenchBody {...assembly} />\n",
+        "        <WorkbenchHeader {...assembly} />\n"
+        "        <WorkbenchDialogs {...assembly} />\n"
+        "        <WorkbenchOverlays {...assembly} />\n"
+        "        <WorkbenchBody {...assembly} />\n",
         [EXIT_CHECK],
     ),
     (
         "M-P7b-4 四段不再整束注入（改成逐个手工 props）",
         INDEX,
-        "      <WorkbenchHeader {...assembly} />\n",
-        "      <WorkbenchHeader view={view} />\n",
+        "        <WorkbenchHeader {...assembly} />\n",
+        "        <WorkbenchHeader view={view} />\n",
         [EXIT_CHECK],
     ),
     (

@@ -95,6 +95,6 @@ test('#2/W03: 列目录的请求形状只有一处（index.tsx 不许再拼那�
 test('#2: 新建任务表单的工作区值仍以 workspacePath 进 FormData（提交路径没变）', () => {
   assert.match(TASK_FORM_MODAL, /name="workspacePath"/, '表单提交读的仍是 workspacePath 字段名（改字段名等于改接口）')
   assert.match(TASK_FORMS_HOOK, /const \[formWorkspace, setFormWorkspace\]/, '表单里的工作区必须受控，否则「浏览…」写不进值')
-  assert.match(TASK_FORMS_HOOK, /if \(showForm\) setFormWorkspace\(''\)/,
-    '每次打开新建表单都要清空 —— 否则上一次浏览选的目录会留在下一次')
+  assert.ok(TASK_FORMS_HOOK.includes("useEffect(() => { if (createForm !== null) setFormWorkspace('') }, [createForm])"),
+    '每个新表单实例都应清空上次的目录，普通重渲染不能抹掉这次的选择')
 })

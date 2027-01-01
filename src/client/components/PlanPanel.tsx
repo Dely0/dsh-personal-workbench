@@ -13,11 +13,14 @@
  * 组件自己不拼整份计划、不做候选过滤（候选来自 `shared/dailyPlanPolicy.ts`，
  * 由父级传 `candidateTasks`）。
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Icon } from './Icon.js'
-import { localDateString, sameDay } from '../format.js'
+import { useI18n } from '../i18n.js'
+import { movedToAppearance } from './AppearanceControls.js'
+import { planRows, planSummary } from '../planAppearance.js'
+import type { CapacityLedger } from '../capacity.js'
 import { checkPlanMinutes } from '../../shared/dailyPlanPolicy.js'
-import type { DailyPlanView, Task } from '../viewTypes.js'
+import type { DailyPlanView, Dict, Task } from '../viewTypes.js'
 
 /** 编辑态的一行（`minutesText` 用字符串：用户输入中途的 "9" 不能被夹成 9）。 */
 interface EditItem {
@@ -29,11 +32,17 @@ interface EditItem {
 
 export function PlanPanel({
   plan, tasks, title, candidateTasks, canEdit = true, canEndEffort = false,
+  focus = false, onOpen, planLedger, headerTools, dicts = [],
   onComplete, onDefer, onRefresh, onClear, onSave, onEffortChange, onMinutesChange, onProgressChange,
 }: {
   plan: DailyPlanView
   tasks: Task[]
   title?: string
+  focus?: boolean
+  onOpen?: (task: Task) => void
+  planLedger?: CapacityLedger
+  headerTools?: ReactNode
+  dicts?: Dict[]
   /**
    * 手动"添加任务"的候选（**必须**由父级用 `shared/dailyPlanPolicy.ts` 的候选全集传入）。
    * 不传时退回"只显示已经在计划里的任务"（旧服务端/旧调用点）。
@@ -56,6 +65,7 @@ export function PlanPanel({
   /** 显式写任务进度（0–99）；投入结束后的建议按钮用它，**不自动调用**。 */
   onProgressChange?: (taskId: string, percent: number) => Promise<void>
 }): JSX.Element {
+  const { t } = useI18n()
   const [expanded, setExpanded] = useState(false)
   const [actingId, setActingId] = useState<string | null>(null)
   const [overflowing, setOverflowing] = useState(false)
@@ -68,8 +78,17 @@ export function PlanPanel({
   const [editError, setEditError] = useState<string | null>(null)
   const [minutesEdit, setMinutesEdit] = useState<{ taskId: string; text: string } | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
-  const total = plan.items.length
-  const taskById = (id: string): Task | undefined => tasks.find((t) => t.id === id)
+  const { ledger, diagnostics } = useMemo(() => planSummary(plan, planLedger), [plan, planLedger])
+  const rows = useMemo(() => planRows(plan.items), [plan.items])
+  const planById = useMemo(() => new Map(ledger.plannedItems.map(row => [row.taskId, row])), [ledger])
+  const total = rows.length
+  const byId = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks])
+  const dictName = (kind: string, code: string | undefined): string | undefined =>
+    code === undefined ? undefined : dicts.find((d) => d.kind === kind && d.code === code)?.name
+  const repeated = t('重复记录，仅首条计入计划')
+  const unreadable = plan.readable === false || !ledger.readable
+  const counted = unreadable ? 0 : ledger.plannedCount
+  const heading = title ?? t('{date} 计划', { date: plan.planDate })
   const runAction = async (taskId: string, action: () => Promise<void>): Promise<void> => {
     if (actingId !== null) return
     setActingId(taskId)
@@ -105,12 +124,10 @@ export function PlanPanel({
     setEditItems((prev) => prev.filter((_, i) => i !== index))
   }
   const addTask = (taskId: string): void => {
-    const task = taskById(taskId)
+    const task = byId.get(taskId)
     if (task === undefined) return
     setEditItems((prev) => (prev.some((item) => item.taskId === taskId) ? prev : [...prev, { taskId, title: task.title, note: '', minutesText: '' }]))
   }
-  const planDay = new Date(`${plan.planDate}T00:00:00`)
-  const isToday = plan.planDate === localDateString()
   /**
    * 手动"添加任务"的候选。
    *
@@ -122,7 +139,7 @@ export function PlanPanel({
   const addCandidates = (candidateTasks ?? []).filter((t) => !editItems.some((item) => item.taskId === t.id))
   const handleSave = async (): Promise<void> => {
     if (onSave === undefined) return
-    if ((plan.sourceCode ?? '') !== 'manual' && !window.confirm('保存将覆盖当前 AI 生成计划并标记为手动编辑，确定继续？')) return
+    if ((plan.sourceCode ?? '') !== 'manual' && !window.confirm(t('保存将覆盖当前 AI 生成计划并标记为手动编辑，确定继续？'))) return
     // 计划投入逐条校验（非法**整份拒绝**并指出是第几项，不夹取、不静默丢弃）
     const payload: Array<{ taskId: string; note: string; minutes?: number }> = []
     for (let index = 0; index < editItems.length; index += 1) {
@@ -134,7 +151,7 @@ export function PlanPanel({
       }
       const check = checkPlanMinutes(Number(text))
       if (!check.ok) {
-        setEditError(`第 ${index + 1} 项（${item.title}）的计划投入非法：${check.reason}`)
+        setEditError(t('第 {index} 项（{title}）的计划投入非法：{reason}', { index: index + 1, title: item.title, reason: check.reason }))
         return
       }
       payload.push({ taskId: item.taskId, note: item.note.trim(), minutes: check.value })
@@ -150,7 +167,7 @@ export function PlanPanel({
     } finally { setSaving(false) }
   }
   const handleRefresh = (): void => {
-    if ((plan.sourceCode ?? '') === 'manual' && !window.confirm('当前计划包含手动调整，重新生成会覆盖手动调整。确定继续？')) return
+    if ((plan.sourceCode ?? '') === 'manual' && !window.confirm(t('当前计划包含手动调整，重新生成会覆盖手动调整。确定继续？'))) return
     onRefresh?.()
   }
   const commitMinutes = async (taskId: string): Promise<void> => {
@@ -192,103 +209,147 @@ export function PlanPanel({
     const ro = new ResizeObserver(() => measureOverflow())
     ro.observe(el)
     return () => ro.disconnect()
-  }, [measureOverflow, plan.items, plan.summary])
+  }, [measureOverflow, plan.items, plan.summary, focus, editing])
   /**
    * 计划数据无法解析：显式说出来，**不假装是一份空计划**。
    * 容量那边同样会显示"不可计算"（同一个 `readable` 判定）。
    */
-  if (plan.readable === false) {
+  if (unreadable) {
+    const reason = plan.diagnostics?.[0] ?? ledger.reason ?? t('items_json 不是合法 JSON 或不是数组')
     return (
       <div className="wb-card wb-plan wb-plan-unreadable">
-        <h4><Icon name="sparkles" /><span>{title ?? `${plan.planDate} 计划`}</span></h4>
+        <h4><Icon name="sparkles" /><span>{heading}</span></h4>
         <div role="alert" style={{ fontSize: 12, lineHeight: 1.7, padding: '6px 2px' }}>
-          <b>这份计划的数据无法解析</b>：{plan.diagnostics?.[0] ?? 'items_json 不是合法 JSON 或不是数组'}。<br />
-          原数据没有被改动，也不会被自动覆盖。请先备份数据库再手工修复，或显式清空这份计划。
+          <b>{t('这份计划的数据无法解析')}</b>：{reason}。<br />
+          {t('原数据没有被改动，也不会被自动覆盖。请先备份数据库再手工修复，或显式清空这份计划。')}
         </div>
         <div className="wb-plan-footer">
-          <span>计划不可读</span>
+          <span>{t('计划不可读')}</span>
           <span style={{ flex: 1 }} />
-          {canEdit && onClear !== undefined && <button className="wb-btn" onClick={() => { if (window.confirm('确定要清空这份无法解析的计划吗？清空后不可恢复。')) onClear() }}><Icon name="trash" />清除</button>}
+          {canEdit && onClear !== undefined && <button className="wb-btn" onClick={() => { if (window.confirm(t('确定要清空这份无法解析的计划吗？清空后不可恢复。'))) onClear() }}><Icon name="trash" />{t('清除')}</button>}
         </div>
       </div>
     )
   }
   return (
-    <div className={`wb-card wb-plan ${expanded ? 'wb-plan-expanded' : ''}`}>
+    <div className={`wb-card wb-plan ${focus ? 'wb-plan-focus' : ''} ${expanded ? 'wb-plan-expanded' : ''}`}>
       <h4>
         <Icon name="sparkles" />
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title ?? `${plan.planDate} 计划`}</span>
-        {editing && <span style={{ fontSize: 11, color: '#d9a03f', border: '1px solid rgba(217,160,63,.4)', borderRadius: 6, padding: '1px 6px' }}>编辑模式</span>}
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{heading}</span>
+        {editing && <span style={{ fontSize: 11, color: '#d9a03f', border: '1px solid rgba(217,160,63,.4)', borderRadius: 6, padding: '1px 6px' }}>{t('编辑模式')}</span>}
         <span style={{ flex: 1 }} />
+        {!editing && focus && canEdit && onSave !== undefined && (
+          <button type="button" className="wb-btn wb-plan-edit-entry" onClick={enterEdit}><Icon name="edit" />{t('手动编辑')}</button>
+        )}
+        {!editing && headerTools}
         {!editing && overflowing && (
           <button className="wb-btn" onClick={() => setExpanded((v) => !v)}>
-            {expanded ? '收起' : `展开全部（${total}）`}
+            {expanded ? t('收起') : t('展开全部（{n}）', { n: total })}
           </button>
         )}
       </h4>
       {plan.summary !== '' && !editing && <div style={{ fontSize: 14, lineHeight: 1.7, marginBottom: 6 }}>{plan.summary}</div>}
-      {plan.diagnostics !== undefined && plan.diagnostics.length > 0 && (
+      {diagnostics.length > 0 && (
         <div style={{ fontSize: 12, lineHeight: 1.7, color: '#d9a03f', padding: '2px 2px 6px' }}>
-          {plan.diagnostics.map((text) => <div key={text}>⚠️ {text}</div>)}
+          {diagnostics.map((text) => <div key={text}>⚠️ {text}</div>)}
         </div>
       )}
       {rowError !== null && (
         <div role="alert" style={{ fontSize: 12, lineHeight: 1.7, color: 'var(--wb-danger, #d9534f)', padding: '2px 2px 6px' }}>{rowError}</div>
       )}
+      {editError !== null && (
+        <div role="alert" className="wb-plan-error" style={{ fontSize: 12, lineHeight: 1.7, color: 'var(--wb-danger, #d9534f)', padding: '2px 2px 6px' }}>{editError}</div>
+      )}
+      {focus && !editing && rows.length > 0 && (
+        <div className="wb-plan-columns" aria-hidden="true">
+          <span>{t('序号')}</span><span>{t('任务名称')}</span><span>{t('优先级')}</span>
+          <span>{t('状态')}</span><span>{t('计划投入')}</span><span>{t('操作')}</span>
+        </div>
+      )}
       <div ref={scrollRef} className="wb-plan-scroll">
         {editing ? (
           editItems.length === 0 ? (
-            <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary)', padding: '6px 2px' }}>暂无计划项，可从下方添加任务。</div>
+            <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary)', padding: '6px 2px' }}>{t('暂无计划项，可从下方添加任务。')}</div>
           ) : (
-            editItems.map((item, index) => {
-              const task = taskById(item.taskId)
+            planRows(editItems).map(({ item, duplicate, key }, index) => {
+              const task = byId.get(item.taskId)
               const closed = item.taskId !== '' && task !== undefined && (task.statusCode === 'done' || task.statusCode === 'cancelled')
               return (
-                <div key={item.taskId} className={`wb-plan-item ${closed ? 'closed' : ''}`}>
+                <div key={key} className={`wb-plan-item wb-plan-edit-row ${closed ? 'closed' : ''} ${duplicate ? 'wb-plan-dup' : ''}`}>
                   <span className="wb-plan-num">{index + 1}</span>
-                  <span style={{ flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>{item.title}</span>
+                  <span className="wb-plan-edit-title" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>{item.title}</span>
+                  {duplicate && <span className="wb-plan-note wb-plan-repeat">{repeated}</span>}
                   <input
                     className="wb-plan-edit-minutes"
                     inputMode="numeric"
                     value={item.minutesText}
-                    placeholder="投入分钟"
-                    title="今天的计划投入（1–1440 分钟），留空表示不改"
+                    placeholder={t('投入分钟')}
+                    title={t('今天的计划投入（1–1440 分钟），留空表示不改')}
                     onChange={(e) => updateMinutesText(index, e.target.value)}
                   />
-                  <input className="wb-plan-edit-note" value={item.note} onChange={(e) => updateNote(index, e.target.value)} placeholder="备注（可选）" />
+                  <input className="wb-plan-edit-note" value={item.note} onChange={(e) => updateNote(index, e.target.value)} placeholder={t('备注（可选）')} />
                   <span className="wb-plan-edit-actions">
-                    <button className="wb-btn" disabled={index === 0} onClick={() => moveItem(index, -1)}>↑</button>
-                    <button className="wb-btn" disabled={index === editItems.length - 1} onClick={() => moveItem(index, 1)}>↓</button>
-                    <button className="wb-btn" onClick={() => removeItem(index)}>移除</button>
+                    <button className="wb-btn" disabled={index === 0} title={t('上移')} aria-label={t('上移')} onClick={() => moveItem(index, -1)}>↑</button>
+                    <button className="wb-btn" disabled={index === editItems.length - 1} title={t('下移')} aria-label={t('下移')} onClick={() => moveItem(index, 1)}>↓</button>
+                    <button className="wb-btn" onClick={() => removeItem(index)}>{t('移除')}</button>
                   </span>
                 </div>
               )
             })
           )
         ) : (
-          plan.items.map((item, index) => {
-            const task = taskById(item.taskId)
-            // 任务状态优先用服务端给的 taskStatusCode（任务已删除时列表里查不到，但计划行必须留着）
-            const statusCode = item.taskStatusCode ?? task?.statusCode ?? 'missing'
+          rows.map(({ item, duplicate, key }, index) => {
+            const task = byId.get(item.taskId)
+            // 仅首行代表账本投入。重复行保留原始快照，旧版无投影的日历行仍可读任务列表。
+            const planned = duplicate ? undefined : planById.get(item.taskId)
+            const statusCode = (planLedger && planned?.statusCode) ?? item.taskStatusCode ?? task?.statusCode ?? 'missing'
+            const band = planLedger ? planned?.band : item.taskPriorityCode ?? task?.priorityCode
             const missing = statusCode === 'missing'
             const closed = statusCode === 'done' || statusCode === 'cancelled' || statusCode === 'archived'
             const effortDone = item.effortDone === true
             const progress = task?.progressPercent ?? 0
-            const canAct = canEdit && !missing && !closed
+            // 重复行只保留快照：PATCH 按 taskId 只会命中第一条，所以行内操作一律只在首行出现。
+            const canAct = canEdit && !missing && !closed && !duplicate
+            const canOpen = focus && task !== undefined && onOpen !== undefined && !missing && !closed && !duplicate
+            const priorityName = duplicate ? undefined : band === 'unknown' ? t('优先级未知') : dictName('priority', band)
+            const statusName = duplicate ? undefined : dictName('status', statusCode)
+            const minutesText = item.minutes === undefined ? t('投入未记录')
+              : focus ? t('{n} 分钟', { n: item.minutes }) : t('投入 {n} min', { n: item.minutes })
             return (
-              <div key={item.taskId} className={`wb-plan-item ${closed || missing ? 'closed' : ''} ${effortDone ? 'effort-done' : ''}`}>
-                <span className="wb-plan-num">{index + 1}</span>
-                <b>{item.title}</b>
+              <div key={key} data-plan-row={focus ? 'view' : undefined} className={`wb-plan-item ${closed || missing ? 'closed' : ''} ${effortDone ? 'effort-done' : ''} ${duplicate ? 'wb-plan-dup' : ''}`}>
+                <span className="wb-plan-num">{focus ? String(index + 1).padStart(2, '0') : index + 1}</span>
+                <span className="wb-plan-name">
+                  {canOpen && task !== undefined && onOpen !== undefined
+                    ? <button
+                        type="button"
+                        className="wb-plan-open"
+                        title={`${t('打开任务详情')} · ${item.title}`}
+                        onClick={() => onOpen(task)}
+                      >{item.title}</button>
+                    : <b>{item.title}</b>}
+                  {item.note !== '' && <span className="wb-plan-note wb-plan-comment" title={item.note}>{!focus && '— '}{item.note}</span>}
+                  {duplicate && <span className="wb-plan-note wb-plan-repeat">{repeated}</span>}
+                  {missing && !duplicate && <span className="wb-plan-note">{t('任务不存在（保留为历史记录）')}</span>}
+                  {closed && !missing && !duplicate && <span className="wb-plan-note">{statusCode === 'done' ? t('任务已完成') : statusCode === 'cancelled' ? t('任务已取消') : t('任务已归档')}</span>}
+                  {effortDone && <span className="wb-plan-effort-done">{t('今日投入已结束')}</span>}
+                </span>
+                {focus && !duplicate && !missing && !closed && priorityName !== undefined && (
+                  <span className="wb-plan-tag wb-plan-priority" data-priority={band}>{priorityName}</span>
+                )}
+                {focus && !duplicate && !missing && !closed && statusName !== undefined && (
+                  <span className="wb-plan-tag wb-plan-status">{statusName}</span>
+                )}
                 {/* 计划投入：快照值；点一下可改（改的是这一天的投入，不改任务估时） */}
                 {onMinutesChange !== undefined && canAct
                   ? (minutesEdit !== null && minutesEdit.taskId === item.taskId
                     ? <input
                         className="wb-plan-minutes-input"
+                        aria-label={`${item.title} · ${t('投入分钟')}`}
                         autoFocus
                         inputMode="numeric"
                         value={minutesEdit.text}
                         onChange={(e) => setMinutesEdit({ taskId: item.taskId, text: e.target.value })}
-                        onBlur={() => void commitMinutes(item.taskId)}
+                        onBlur={e => { if (!movedToAppearance(e.relatedTarget)) void commitMinutes(item.taskId) }}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') void commitMinutes(item.taskId)
                           if (e.key === 'Escape') setMinutesEdit(null)
@@ -297,15 +358,11 @@ export function PlanPanel({
                     : <button
                         type="button"
                         className="wb-plan-minutes"
-                        title="今天的计划投入（点击修改）"
+                        title={t('今天的计划投入（点击修改）')}
                         disabled={actingId !== null}
                         onClick={() => setMinutesEdit({ taskId: item.taskId, text: item.minutes === undefined ? '' : String(item.minutes) })}
-                      >{item.minutes === undefined ? '投入未记录' : `投入 ${item.minutes} min`}</button>)
-                  : <span className="wb-plan-minutes-static">{item.minutes === undefined ? '投入未记录' : `投入 ${item.minutes} min`}</span>}
-                {item.note !== '' && <span className="wb-plan-note">— {item.note}</span>}
-                {missing && <span className="wb-plan-note">任务不存在（保留为历史记录）</span>}
-                {closed && !missing && <span className="wb-plan-note">{statusCode === 'done' ? '任务已完成' : statusCode === 'cancelled' ? '任务已取消' : '任务已归档'}</span>}
-                {effortDone && <span className="wb-plan-effort-done">今日投入已结束</span>}
+                      >{minutesText}</button>)
+                  : <span className="wb-plan-minutes-static">{minutesText}</span>}
                 {canAct && (
                   <span className="wb-plan-item-actions">
                     {/* 主动作：今日投入结束 / 继续投入（只改当日 effortDone） */}
@@ -314,32 +371,32 @@ export function PlanPanel({
                         type="button"
                         className={`wb-plan-act effort ${effortDone ? 'on' : ''}`}
                         disabled={actingId !== null}
-                        title={effortDone ? '恢复为「今日还需投入」（不改任务状态/进度/截止）' : '只结束今天的投入：任务仍是进行中，进度与截止都不变'}
+                        title={effortDone ? t('恢复为「今日还需投入」（不改任务状态/进度/截止）') : t('只结束今天的投入：任务仍是进行中，进度与截止都不变')}
                         onClick={() => void runAction(item.taskId, () => onEffortChange(item.taskId, !effortDone))}
-                      >{effortDone ? '继续投入' : '今日投入结束'}</button>
+                      >{effortDone ? t('继续投入') : t('今日投入结束')}</button>
                     )}
                     {/* 完成任务：与上面完全不同的一件事，走既有完成动作与级联确认 */}
                     <button
                       type="button"
                       className="wb-plan-act done"
                       disabled={actingId !== null}
-                      title="把整个任务标记为已完成（未完成子任务会按既有规则级联完成）"
+                      title={t('把整个任务标记为已完成（未完成子任务会按既有规则级联完成）')}
                       onClick={() => void runAction(item.taskId, () => onComplete(item.taskId))}
-                    >完成任务</button>
+                    >{t('完成任务')}</button>
                     {/* 原「明天」按钮改名：它只改截止时间，**不转移计划项** */}
                     <button
                       type="button"
                       className="wb-plan-act defer"
                       disabled={actingId !== null}
-                      title="只把任务的截止时间推后一天；今天的计划项保持不动"
+                      title={t('只把任务的截止时间推后一天；今天的计划项保持不动')}
                       onClick={() => void runAction(item.taskId, () => onDefer(item.taskId))}
-                    >推迟截止一天</button>
+                    >{t('推迟截止一天')}</button>
                   </span>
                 )}
                 {/* 结束投入后的**非自动**进度建议：只有进度还是 0 时才出现，且不默认勾选 */}
                 {canAct && effortDone && progress === 0 && onProgressChange !== undefined && (
                   <span className="wb-plan-progress-hint">
-                    顺便更新任务进度？
+                    {t('顺便更新任务进度？')}
                     {[25, 50, 75].map((percent) => (
                       <button
                         key={percent}
@@ -360,26 +417,29 @@ export function PlanPanel({
         {editing ? (
           <>
             <select className="wb-plan-add" defaultValue="" onChange={(e) => { const v = e.target.value; if (v !== '') { addTask(v); e.target.value = '' } }}>
-              <option value="">+ 添加任务…</option>
+              <option value="">{`+ ${t('添加任务')}…`}</option>
               {addCandidates.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
             </select>
             <span style={{ flex: 1 }} />
-            <button className="wb-btn" disabled={saving} onClick={() => setEditing(false)}>取消</button>
-            <button className="wb-btn primary" disabled={saving || editItems.length === 0} onClick={() => void handleSave()}>保存</button>
+            <button className="wb-btn" disabled={saving} onClick={() => { setEditing(false); setEditError(null) }}>{t('取消')}</button>
+            <button className="wb-btn primary" disabled={saving || editItems.length === 0} onClick={() => void handleSave()}>{t('保存')}</button>
           </>
         ) : (
           <>
             <span>
-              {overflowing ? `共 ${total} 项 · 默认展示前 ${visibleCount} 项，滚动/展开可查看全部` : `共 ${total} 项 · 已全部展示`}
-              {' · '}已排投入 <b>{plan.items.reduce((sum, item) => sum + (typeof item.minutes === 'number' ? item.minutes : 0), 0)}</b> min
-              {' · '}已结束 <b>{plan.items.filter((item) => item.effortDone === true).reduce((sum, item) => sum + (typeof item.minutes === 'number' ? item.minutes : 0), 0)}</b> min
-              {' · '}未结束 <b>{plan.items.filter((item) => item.effortDone !== true).reduce((sum, item) => sum + (typeof item.minutes === 'number' ? item.minutes : 0), 0)}</b> min
-              <span title="计划投入不是实际工时；这里也没有计时器">?</span>
+              {overflowing
+                ? t('共 {n} 项 · 默认展示前 {shown} 项，滚动/展开可查看全部', { n: counted, shown: visibleCount })
+                : t('共 {n} 项 · 已全部展示', { n: counted })}
+              {total > counted && <> · {t('原始记录 {n} 条', { n: total })}</>}
+              {' · '}{t('已排投入')} <b>{ledger.planned}</b> min
+              {' · '}{t('已结束')} <b>{ledger.doneMinutes}</b> min
+              {' · '}{t('未结束')} <b>{ledger.remainingMinutes}</b> min
+              <span className="wb-plan-help" title={t('计划投入不是实际工时；这里也没有计时器')}>?</span>
             </span>
             <span style={{ flex: 1 }} />
-            {canEdit && onSave !== undefined && <button className="wb-btn" onClick={enterEdit}><Icon name="edit" />编辑</button>}
-            {canEdit && onRefresh !== undefined && <button className="wb-btn" onClick={handleRefresh}><Icon name="refresh" />重新生成</button>}
-            {canEdit && onClear !== undefined && <button className="wb-btn" onClick={() => { if (window.confirm('确定要清除该日计划吗？清除后不可恢复。')) onClear() }}><Icon name="trash" />清除</button>}
+            {!focus && canEdit && onSave !== undefined && <button className="wb-btn" onClick={enterEdit}><Icon name="edit" />{t('编辑')}</button>}
+            {canEdit && onRefresh !== undefined && <button className="wb-btn" onClick={handleRefresh}><Icon name="refresh" />{t('重新生成')}</button>}
+            {canEdit && onClear !== undefined && <button className="wb-btn" onClick={() => { if (window.confirm(t('确定要清除该日计划吗？清除后不可恢复。'))) onClear() }}><Icon name="trash" />{t('清除')}</button>}
           </>
         )}
       </div>

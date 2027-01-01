@@ -180,14 +180,16 @@ export function useDayPanelModel(input: DayPanelModelInput): DayPanelModel {
     },
     [groupSummaries],
   )
+  /** 逾期 / 未排期 / 已完成三棵树都按任务集默认次序（不带计划顺序），共用同一份基础树。 */
+  const baseTree = useMemo(() => buildTaskTree(tasks), [tasks])
   /** 逾期 / 未排期两棵树不带计划顺序（它们不是"这一天要按什么顺序做"，而是清欠与待安排）。 */
   const overdueTree = useMemo(
-    () => filterTaskTree(buildTaskTree(tasks), (task) => overdueKeep.has(task.id)),
-    [tasks, overdueKeep],
+    () => filterTaskTree(baseTree, (task) => overdueKeep.has(task.id)),
+    [baseTree, overdueKeep],
   )
   const unscheduledTree = useMemo(
-    () => filterTaskTree(buildTaskTree(tasks), (task) => unscheduledKeep.has(task.id)),
-    [tasks, unscheduledKeep],
+    () => filterTaskTree(baseTree, (task) => unscheduledKeep.has(task.id)),
+    [baseTree, unscheduledKeep],
   )
 
   /** 已完成：按 `completedAt` 落在这一天（与旧口径逐字一致）。 */
@@ -196,7 +198,7 @@ export function useDayPanelModel(input: DayPanelModelInput): DayPanelModel {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 同上
     [day],
   )
-  const doneTree = useMemo(() => filterTaskTree(buildTaskTree(tasks), doneKeep), [tasks, doneKeep])
+  const doneTree = useMemo(() => filterTaskTree(baseTree, doneKeep), [baseTree, doneKeep])
   // 已完成面板中保留的父/祖父链只是上下文，不计入统计，也以灰色弱化展示。
   const doneContextIds = useMemo(() => contextIdsOf(doneTree, doneKeep), [doneTree, doneKeep])
   const overdueContextIds = useMemo(

@@ -120,3 +120,14 @@ export const shortId = (id: string): string => id.length > 12 ? `${id.slice(0, 8
 export const sameDay = (a: Date, b: Date): boolean => a.toDateString() === b.toDateString()
 export const startOfDay = (d: Date): Date => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x }
 export const startOfWeek = (d: Date): Date => { const x = startOfDay(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x }
+
+/** 按本地日历翻页。月末夹到目标月的最后一天，周视图保留星期。 */
+export function shiftCalendarDate(date: Date, mode: 'week' | 'month', delta: number): Date {
+  const next = startOfDay(date)
+  if (mode === 'week') next.setDate(date.getDate() + delta * 7)
+  else {
+    next.setMonth(date.getMonth() + delta + 1, 0)
+    next.setDate(Math.min(date.getDate(), next.getDate()))
+  }
+  return next
+}

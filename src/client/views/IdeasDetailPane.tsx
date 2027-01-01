@@ -68,7 +68,7 @@ export function IdeasDetailPane({ model, dictOf, busy, startAISession }: IdeasDe
       <b>{t('包含点子（{n}）', { n: selectedCluster.ideas.length })}</b>
       {selectedCluster.ideas.map((idea) => (
         <div key={idea.id} className="wb-member">
-          <span className="t" onClick={() => model.actions.openIdea(idea)} style={{ cursor: 'pointer' }}>{idea.title}</span>
+          <button type="button" className="t wb-idea-open" onClick={() => model.actions.openIdea(idea)} style={{ cursor: 'pointer' }}>{idea.title}</button>
           <Badge dict={dictOf('idea_kind')} code={idea.kindCode} />
           <button className="wb-icon-btn" title={t('移出文件夹')} onClick={() => model.actions.unfileIdeaFrom(idea.id, selectedCluster.id)}><Icon name="back" size={12} /></button>
         </div>

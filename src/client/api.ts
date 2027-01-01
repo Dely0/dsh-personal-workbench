@@ -31,6 +31,12 @@ function isNetworkFailure(error: unknown): boolean {
 
 const RETRY_DELAYS_MS = [400, 900]
 
+/** 单次调用选项：非幂等写（如创建任务）可显式关闭网络失败自动重试。 */
+export type ApiRequestOptions = {
+  /** 默认 true（保持既有行为）；false 时一次网络失败即失败，不再自动重发。 */
+  retry?: boolean
+}
+
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms) })
 
 /**
@@ -40,15 +46,16 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeo
  * @param init - 与 fetch 相同。
  * @returns 成功的 Response（**非 2xx 也会返回**，由调用方决定怎么处理）。
  */
-async function fetchWithRetry(path: string, init?: RequestInit): Promise<Response> {
+async function fetchWithRetry(path: string, init: RequestInit | undefined, retry: boolean): Promise<Response> {
   let lastError: unknown
-  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+  const attempts = retry ? RETRY_DELAYS_MS.length + 1 : 1
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
       return await fetch(path, init)
     } catch (error) {
       lastError = error
       // 只重试网络级失败；其余（例如被 AbortController 取消）立刻抛出
-      if (!isNetworkFailure(error)) throw error
+      if (!retry || !isNetworkFailure(error)) throw error
       const delay = RETRY_DELAYS_MS[attempt]
       if (delay === undefined) break
       await sleep(delay)
@@ -66,12 +73,13 @@ async function fetchWithRetry(path: string, init?: RequestInit): Promise<Respons
  *
  * @param path - 请求路径。
  * @param init - 与 fetch 相同。
+ * @param options - 调用选项；`retry: false` 时关闭网络失败自动重试（用于非幂等创建）。
  * @returns 响应体 JSON。
  */
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+export async function api<T>(path: string, init?: RequestInit, options?: ApiRequestOptions): Promise<T> {
   let res: Response
   try {
-    res = await fetchWithRetry(path, init)
+    res = await fetchWithRetry(path, init, options?.retry !== false)
   } catch (error) {
     /**
      * 走到这里说明重试也没连上 —— 典型是宿主正在重启 / 连接被掐断。

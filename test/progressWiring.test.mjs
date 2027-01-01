@@ -30,6 +30,7 @@ const clientAiHook = read('src/client/hooks/useWorkbenchAISessions.ts')
 // D17/P3-4：任务数据域（待验收投影折 Map、saveProgress / completeTaskFromProgress、
 // 刷新详情链）搬进了 `hooks/useTaskData.ts`，所以这几条判据改扫那个文件。
 const taskDataHook = read('src/client/hooks/useTaskData.ts')
+const taskRequestsSource = read('src/client/taskRequests.ts')
 const taskList = read('src/client/components/TaskList.tsx')
 // D17/P3-2：任务详情区（`wb-detail` 的第三个分支）搬进 `views/TaskDetailPane.tsx`。
 const taskDetailPane = read('src/client/views/TaskDetailPane.tsx')
@@ -153,7 +154,7 @@ test('TaskProgress 独立组件存在，且列表行与详情都接线到它', (
 })
 
 test('列表行的进度数据来自**一次**待验收查询（不做 N+1）', () => {
-  assert.match(taskDataHook, /tasks\/pending-completions/, '待验收投影走一次性端点')
+  assert.match(taskRequestsSource, /tasks\/pending-completions/, '待验收投影走一次性端点')
   assert.match(taskDataHook, /pendingCompletionMap\(/, '折成 Map 后再分发到各行')
   // D17/P7-2：列表/详情的装配随主体 JSX 搬进 app/WorkbenchBody.tsx ⇒ 判据跟着 owner 走。
   assert.match(read('src/client/app/WorkbenchBody.tsx'), /pending=\{pendingMap\}/,
@@ -161,6 +162,7 @@ test('列表行的进度数据来自**一次**待验收查询（不做 N+1）', 
   assert.doesNotMatch(stripComments(clientIndex), /pending=\{pendingMap\}/, '入口不再有第二处装配')
   // 反向：不许在渲染里逐任务发请求
   assert.doesNotMatch(taskDataHook, /tasks\/\$\{task\.id\}\/pending/, '不得逐行请求待验收')
+  assert.doesNotMatch(taskRequestsSource, /tasks\/\$\{task\.id\}\/pending/, '请求控制器不得逐行请求待验收')
   assert.doesNotMatch(stripComments(clientIndex), /tasks\/\$\{task\.id\}\/pending/, '入口也不得逐行请求待验收')
 })
 
@@ -193,7 +195,7 @@ test('进度保存与"完成任务"是两个动作，且 100 不走保存路径'
  * `hooks/useTaskData.ts`，切片改在那个文件上做；并补一条反向判据 —— 会切 `list` 的
  * `openTaskById` 按设计 §4.1 第 148 行留在装配层，所以它**必须**还在入口里。
  */
-test('刷新详情不带导航副作用：saveProgress 走 loadTaskDetail，而 loadTaskDetail 里没有 setView', () => {
+test('刷新详情不带导航副作用：进度/完成只走 patchTask→refresh，不再额外 loadTaskDetail', () => {
   const entry = stripComments(clientIndex)
   const hook = stripComments(taskDataHook)
   /**
@@ -212,18 +214,35 @@ test('刷新详情不带导航副作用：saveProgress 走 loadTaskDetail，而 
 
   const detailBody = sliceFrom(hook, 'const loadTaskDetail = (taskId: string): void =>', 'const patchTask = ')
   assert.doesNotMatch(detailBody, /setView\(/, 'loadTaskDetail 只刷新数据，不许切视图')
+  assert.match(detailBody, /requests\.loadDetail\(taskId\)/, 'loadTaskDetail 统一交给请求控制器读取详情/事件/复盘/知识')
 
   const saveBody = sliceFrom(hook, 'const saveProgress = async', 'const completeTaskFromProgress = async')
-  assert.match(saveBody, /loadTaskDetail\(taskId\)/, '保存进度后用 loadTaskDetail 刷新')
+  assert.match(saveBody, /await patchTask\(taskId, \{ progressPercent: percent \}\)/, '保存进度只写 progressPercent 并等待 patchTask 内置的 refresh')
+  assert.doesNotMatch(saveBody, /loadTaskDetail\(/, '保存进度只走 patchTask→refresh，不能再额外拉一次详情')
   assert.doesNotMatch(saveBody, /openTaskById\(/, '保存进度**不许**走 openTaskById（它内部会 setView(\'list\')）')
 
   const completeBody = sliceFrom(hook, 'const completeTaskFromProgress = async', 'const deferPlanTask = async')
-  assert.match(completeBody, /loadTaskDetail\(taskId\)/, '完成任务后同样只刷新')
+  assert.match(completeBody, /await patchTask\(taskId, \{ statusCode: 'done' \}\)/, '完成任务只走同一条 PATCH→refresh')
+  assert.doesNotMatch(completeBody, /loadTaskDetail\(/, '完成任务后 refresh 已包含详情刷新，不能重复拉详情')
+  assert.match(completeBody, /window\.confirm\(question\)/, '完成任务仍先由用户确认')
   assert.doesNotMatch(completeBody, /openTaskById\(/, '完成任务后也不许把用户弹走')
 
   // 反向（P3-4 新增）：导航只在装配层发生 —— 会切 list 的 openTaskById 必须留在入口。
   const openByIdBody = sliceFrom(entry, 'const openTaskById = (taskId: string): void =>').slice(0, 220)
   assert.match(openByIdBody, /setView\('list'\)/, 'openTaskById 由装配层组合 TaskData 与 Navigation，切视图留在入口')
+})
+
+test('refresh 身份稳定，轮询的 tick 与 refresh 都经过单飞闸门', () => {
+  const hook = stripComments(taskDataHook)
+  assert.match(hook, /const refresh = useCallback\(\(source\?: 'poll'\): Promise<void> => requests\.refresh\(source\), \[requests\]\)/,
+    'refresh 必须用稳定依赖的 useCallback 包住同一个控制器方法，身份不能随渲染变化')
+  const polling = stripComments(read('src/client/hooks/useWorkbenchPolling.ts'))
+  assert.match(polling, /const tickGate = useRef\(createSingleRun\(\)\)/, 'tick 使用稳定的单飞闸门')
+  assert.match(polling, /const refreshGate = useRef\(createSingleRun\(\)\)/, '轮询 refresh 使用稳定的单飞闸门')
+  assert.match(polling, /tickGate\.current\(async \(\) => \{/, '每次 tick 都经闸门串行，上一轮未完成时不堆积')
+  assert.match(polling, /refreshGate\.current\(\(\) => refresh\('poll'\)\.catch\(\(\) => undefined\)\)/, '轮询 refresh 经闸门且保留原异常处理')
+  assert.match(polling, /clearInterval\(timer\)/, '卸载/重建时清理 5 秒定时器')
+  assert.match(polling, /clearInterval\(refreshTimer\)/, '卸载/重建时清理 15 秒定时器')
 })
 
 test('执行提示词要求主动报进度、并说清 100 不是直接完成（AX-P08）', () => {

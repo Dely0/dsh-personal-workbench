@@ -235,6 +235,20 @@ test('listPresentation: 搜索 / 标签 / Tab 三者是叠加（AND）关系', (
   assert.equal(build(items, { keyword: '登录', tags: ['TTS'], tab: 'lesson' }).groups[0].items[0].id, 'a')
 })
 
+test('知识库选择首个标签后仍可选其他标签，命中任意一个即保留', () => {
+  const items = [item('a', { tags: ['日历'] }), item('b', { tags: ['交付'] }), item('c', { tags: ['例会'] })]
+  const scoped = (tags, keyword = '') => buildListPage({
+    items, now: NOW, includeOtherTags: true, tabOf: () => 'note', tabCodes: ['note'],
+    query: { tab: 'note', keyword, tags, sortKey: 'updatedAt', sortDir: 'desc', page: 0, pageSize: 50 },
+  })
+  const one = scoped(['日历'])
+  assert.equal(one.total, 1)
+  assert.ok(one.tagCounts.some(t => t.tag === '交付'))
+  assert.equal(scoped(['日历', '交付']).total, 2)
+  assert.deepEqual(scoped(['日历'], '条目 b').tagCounts, [{ tag: '交付', count: 1 }])
+  assert.deepEqual(build(items, { tags: ['日历'] }).tagCounts, [{ tag:'日历', count:1 }])
+})
+
 test('listPresentation: Tab 徽标不受当前 Tab 限制，但受搜索/标签限制', () => {
   const items = [
     { ...item('a', { tags: ['TTS'] }), kindCode: 'lesson' },

@@ -12,14 +12,87 @@ import type { UseIdeasResult } from '../hooks/useIdeas.js'
 import { useI18n } from '../i18n.js'
 
 export type IdeasListViewProps = {
+  focus?: boolean
   model: UseIdeasResult
   dictOf: KnowledgeDictFn
   busy: boolean
   startAISession: StartAISessionFn
 }
 
-export function IdeasListView({ model, dictOf, busy, startAISession }: IdeasListViewProps): JSX.Element {
+export function IdeasListView({ model, focus = false, dictOf, busy, startAISession }: IdeasListViewProps): JSX.Element {
   const { t } = useI18n()
+  const cards = focus || model.tab === 'unfiled' ? model.visibleCards : model.cardItems
+  const picked = cards.filter(card => model.pickedIds.has(card.id))
+  const candidates = picked.length >= 2 ? picked : cards
+  const grid = (
+    <IdeaCardGrid focus={focus}
+      ideas={cards}
+      dicts={dictOf('idea_kind')}
+      selectedId={model.selectedIdea?.id}
+      pickedIds={model.pickedIds}
+      clusters={model.clusters.map((c) => ({ id: c.id, title: c.title }))}
+      onOpen={(item) => model.actions.openIdeaById(item.id)}
+      onTogglePick={(id) => model.togglePick(id)}
+      onFileInto={(ideaId, clusterId) => model.actions.fileIdeaInto(ideaId, clusterId)}
+      onCreateFolder={() => model.setFolderForm({ mode: 'create', id: null, title: '', summaryMd: '' })}
+    />
+  )
+  const tools = (
+    <>
+      {candidates.length >= 2 && (
+        <button className="wb-btn primary" disabled={busy} onClick={() => {
+          void startAISession('idea_association', null, candidates.map(card => card.id).sort().join(','))
+        }}>
+          <Icon name="sparkles" />{picked.length >= 2 ? t('AI 关联（已选 {n}）', { n: picked.length }) : t('AI 自动关联')}
+        </button>
+      )}
+      <button className="wb-btn" onClick={() => model.setFolderForm({ mode: 'create', id: null, title: '', summaryMd: '' })}><Icon name="folder" />{t('新建文件夹')}</button>
+      <button className="wb-btn" onClick={() => { model.actions.startCreate() }}><Icon name="plus" />{t('记个点子')}</button>
+    </>
+  )
+  if (focus) {
+    const unfiled = model.tab === 'unfiled'
+    const title = model.folder?.title ?? (unfiled ? t('未归类') : t('全部点子'))
+    return (
+      <section className="wb-ideas-focus">
+        <header className="wb-shelf-heading"><h1>{t('点子')}</h1>{tools}</header>
+        <div className="wb-shelf">
+          <nav className="wb-folders" aria-label={t('文件夹')}>
+            <button type="button" aria-pressed={!model.folder && !unfiled} onClick={() => model.setTab('ideas')}>
+              <Icon name="idea" />{t('全部点子')}<span>{model.ideas.length}</span>
+            </button>
+            <button type="button" aria-pressed={unfiled} onClick={() => model.setTab('unfiled')}>
+              <Icon name="list" />{t('未归类')}<span>{model.unfiledIdeas.length}</span>
+            </button>
+            <h2>{t('文件夹')}</h2>
+            {model.clusters.map(folder => (
+              <div key={folder.id} className="wb-shelf-folder">
+                <button type="button" aria-pressed={model.folder?.id === folder.id} onClick={() => model.browseFolder(folder.id)}>
+                  <Icon name="folder" />{folder.title}<span>{folder.ideas.length}</span>
+                </button>
+                <button type="button" className="wb-folder-info" aria-label={`${t('文件夹信息')} · ${folder.title}`} title={t('文件夹信息')}
+                  onClick={() => model.actions.openCluster(folder)}>•••</button>
+              </div>
+            ))}
+          </nav>
+          <section className="wb-shelf-results">
+            <div className="wb-shelf-search">
+              <input className="wb-task-field" type="search" aria-label={t('搜索点子')} placeholder={t('搜索点子')}
+                value={model.query} onChange={event => model.setQuery(event.target.value)} />
+              <button type="button" className="wb-btn" disabled={!model.query} onClick={() => model.setQuery('')}>{t('清空搜索')}</button>
+            </div>
+            <h2>{title} <span>{cards.length}</span>{picked.length > 0 && <small>{t('已选 {n} 个', { n: picked.length })}</small>}</h2>
+            {cards.length ? grid : (
+              <div className="wb-empty">
+                {model.query.trim() ? t('当前范围内没有匹配的点子') : model.folder ? t('所选文件夹为空')
+                  : unfiled && model.ideas.length ? t('所有点子都已归类') : t('还没有点子')}
+              </div>
+            )}
+          </section>
+        </div>
+      </section>
+    )
+  }
   return (
     <>
             <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -29,9 +102,7 @@ export function IdeasListView({ model, dictOf, busy, startAISession }: IdeasList
                 <button className={`wb-seg ${model.tab === 'clusters' ? 'on' : ''}`} onClick={() => model.setTab('clusters')}>{t('文件夹（{n}）', { n: model.clusters.length })}</button>
               </div>
               <input style={{ flex: 1, minWidth: 120, background: 'var(--dsw-alias-bg-base,#17171a)', border: '1px solid var(--wb-line, rgba(127,127,127,.26))', color: 'inherit', borderRadius: 8, padding: '7px 10px' }} placeholder={t('搜索点子或文件夹')} value={model.query} onChange={(e) => model.setQuery(e.target.value)} />
-              {model.ideas.length >= 2 && <button className="wb-btn primary" disabled={busy} onClick={() => { const ids = model.pickedIds.size >= 2 ? [...model.pickedIds] : model.ideas.map((idea) => idea.id); void startAISession('idea_association', null, ids.sort().join(',')) }}><Icon name="sparkles" />{model.pickedIds.size >= 2 ? t('AI 关联（已选 {n}）', { n: model.pickedIds.size }) : t('AI 自动关联')}</button>}
-              <button className="wb-btn" onClick={() => model.setFolderForm({ mode: 'create', id: null, title: '', summaryMd: '' })}><Icon name="folder" />{t('新建文件夹')}</button>
-              <button className="wb-btn" onClick={() => { model.actions.startCreate() }}><Icon name="plus" />{t('记个点子')}</button>
+              {tools}
             </div>
             {model.tab === 'ideas' || model.tab === 'clusters' ? (
               <>
@@ -66,7 +137,7 @@ export function IdeasListView({ model, dictOf, busy, startAISession }: IdeasList
                   </>
                 )}
                 <div className="wb-idea-crumb">
-                  <b>{t('未归类')}</b> · {t('{n} 个', { n: model.unfiledIdeas.length })}
+                  <b>{t('全部点子')}</b> · {t('{n} 个', { n: model.ideas.length })}
                   <span style={{ flex: 1 }} />
                   {model.pickedIds.size > 0 && <span style={{ fontSize: 11.5, color: 'var(--dsw-alias-label-secondary)' }}>{t('已选 {n} 个', { n: model.pickedIds.size })}</span>}
                 </div>
@@ -76,26 +147,14 @@ export function IdeasListView({ model, dictOf, busy, startAISession }: IdeasList
             )}
             {model.tab !== 'clusters' && (
               <>
-                {model.unfiledIdeas.length === 0 ? (
+                {cards.length === 0 ? (
                   <div className="wb-empty" style={{ padding: '26px 18px' }}>
                     <div className="wb-empty-ic"><Icon name="idea" size={17} /></div>
                     <div style={{ fontWeight: 600, marginBottom: 4 }}>{model.ideas.length === 0 ? t('还没有点子') : t('所有点子都已归类')}</div>
                     <div style={{ fontSize: 12, opacity: .8, marginBottom: 12 }}>{model.ideas.length === 0 ? t('把一闪而过的灵感先记下来，之后可以 AI 找关联、头脑风暴') : t('新记的点子会先出现在这里')}</div>
                     <button className="wb-btn primary" onClick={() => { model.actions.startCreate() }}>{t('记个点子')}</button>
                   </div>
-                ) : (
-                  <IdeaCardGrid
-                    ideas={model.cardItems}
-                    dicts={dictOf('idea_kind')}
-                    selectedId={model.selectedIdea?.id}
-                    pickedIds={model.pickedIds}
-                    clusters={model.clusters.map((c) => ({ id: c.id, title: c.title }))}
-                    onOpen={(item) => model.actions.openIdeaById(item.id)}
-                    onTogglePick={(id) => model.togglePick(id)}
-                    onFileInto={(ideaId, clusterId) => model.actions.fileIdeaInto(ideaId, clusterId)}
-                    onCreateFolder={() => model.setFolderForm({ mode: 'create', id: null, title: '', summaryMd: '' })}
-                  />
-                )}
+                ) : grid}
               </>
             )}
             {model.tab === 'clusters' && model.clusters.length === 0 && (

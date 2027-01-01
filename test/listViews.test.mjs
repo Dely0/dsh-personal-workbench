@@ -15,6 +15,8 @@ import {
 import { IdeaCardGrid, folderMenuAnchor, placeFolderMenu } from '../lib/client/components/IdeaCardGrid.js'
 import { ALL, buildTabs, isTabActive, toggleTab } from '../lib/client/components/TabBar.js'
 import { filterTagOptions, pinnedVisibleTags, visibleTags } from '../lib/client/components/TagFilter.js'
+import { MultiSelectDropdown } from '../lib/client/components/TaskList.js'
+import { I18nProvider } from '../lib/client/i18n.js'
 import { EMPTY_TASK_FILTER, countTasksByType } from '../lib/client/taskFilterSort.js'
 import { placePopover } from '../lib/client/popoverPlacement.js'
 import { buildListPage, toContentItem } from '../lib/client/listPresentation.js'
@@ -498,4 +500,23 @@ test('countTasksByType: 搜索/状态/优先级照常生效（它们与类型是
   assert.equal(countTasksByType(tree, { ...base, keyword: '闪退' }, ['code_impl']).all, 1)
   assert.equal(countTasksByType(tree, { ...base, statusCodes: ['doing'] }, ['code_impl']).all, 1)
   assert.deepEqual(countTasksByType(tree, { ...base, statusCodes: ['doing'] }, ['code_impl']).byType, { code_impl: 1 })
+})
+
+test('任务筛选的按钮和菜单共用当前语言的计数，空字典显示本地化提示', () => {
+  const options = ['p0', 'p1'].map(code => ({ code, name: code, config: {} }))
+  const render = (locale, dict) => renderToStaticMarkup(createElement(I18nProvider, { locale },
+    createElement(MultiSelectDropdown, { label: 'Priority', open: true, options: dict, selected: dict.map(d => d.code),
+      onToggle() {}, onClose() {}, onChange() {} })))
+  for (const [locale, count, all, empty] of [
+    ['zh-CN', '已选 2', '全部', '无选项'],
+    ['en-US', '2 selected', 'All', 'No options'],
+  ]) {
+    const selected = render(locale, options)
+    assert.ok(selected.includes(`>${count}</span>`), locale + ' 筛选按钮')
+    assert.ok(selected.includes(`>${count}</div>`), locale + ' 菜单标题')
+    const none = render(locale, [])
+    assert.ok(none.includes(`>${all}</span>`))
+    assert.ok(none.includes(`>${empty}</div>`))
+    assert.doesNotMatch(none, /wb-filter-selected/)
+  }
 })

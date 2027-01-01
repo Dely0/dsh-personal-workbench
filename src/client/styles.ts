@@ -13,6 +13,14 @@
  */
 import { ACTIVE_ATTR, OFFICIAL_ATTR, PENDING_ATTR, VIEW_ATTR } from './constants.js'
 import { panelContainerCss, toWorkbenchTokens, tokenLayerCss } from './entryContract.js'
+import { WORKBENCH_THEME_CSS } from './workbenchTheme.js'
+import { WORKBENCH_LAYOUT_CSS } from './workbenchLayout.js'
+import { CALENDAR_LAYOUT_CSS } from './calendarLayout.js'
+import { TASK_LAYOUT_CSS } from './taskLayout.js'
+import { LIBRARY_LAYOUT_CSS } from './libraryLayout.js'
+import { APPEARANCE_CONTROLS_CSS } from './appearanceControlsStyles.js'
+import { DASHBOARD_CSS } from './dashboardStyles.js'
+import { PLAN_APPEARANCE_CSS } from './planAppearance.js'
 
 const RAW_CSS = `[data-pane='conversation'], [class*='centerCol'] { position: relative; }
 [${VIEW_ATTR}] {
@@ -517,7 +525,6 @@ ${panelContainerCss({ view: VIEW_ATTR, official: OFFICIAL_ATTR, active: ACTIVE_A
 /* ---- P2: 顶栏窄屏自适应 ---- */
 @media (max-width: 1100px) {
   .wb-h { gap: 8px; padding: 10px 12px; }
-  .wb-h .wb-label { display: none; }
   .wb-h > .wb-btn { width: 34px; height: 34px; padding: 0; justify-content: center; }
   .wb-h .wb-segmented { flex-wrap: wrap; }
   .wb-h .wb-seg { padding: 6px 9px; font-size: 12.5px; }
@@ -735,12 +742,17 @@ ${panelContainerCss({ view: VIEW_ATTR, official: OFFICIAL_ATTR, active: ACTIVE_A
 .wb-recall-sessions code { font-size: 11.5px; opacity: .85; overflow-wrap: anywhere; }
 
 /* ==========================================================================
-   Toast：浮在右上角，不参与布局
+   Toast：在工作台底部居中，保留顶栏和侧栏的操作空间。
    ========================================================================== */
-.wb-toasts { position: fixed; top: 16px; right: 16px; z-index: 320; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.wb-toasts {
+  position: fixed; bottom: 0; left: var(--wb-sidebar-w, 280px); right: 0; z-index: 320;
+  display: flex; flex-direction: column-reverse; align-items: center; gap: 8px;
+  box-sizing: border-box; padding: 8px 12px min(16px, 4dvh); pointer-events: none;
+  max-height: calc(50dvh - var(--wb-top-inset, 0px)); overflow-y: auto;
+}
 .wb-toast {
-  pointer-events: auto; display: flex; align-items: flex-start; gap: 9px;
-  min-width: 220px; max-width: min(380px, 82vw);
+  pointer-events: auto; display: flex; flex: none; align-items: flex-start; gap: 9px;
+  box-sizing: border-box; min-width: min(220px, 100%); max-width: min(380px, 100%);
   padding: 10px 12px; border-radius: 12px;
   background: var(--dsw-alias-bg-layer-2, #1c1c1f);
   border: 1px solid var(--dsw-alias-border-l1, rgba(255,255,255,.2));
@@ -1355,4 +1367,8 @@ ${panelContainerCss({ view: VIEW_ATTR, official: OFFICIAL_ATTR, active: ACTIVE_A
  * 没有被继承到我们的节点（Modal portal 到 body、面板跨出主题子树），
  * 也只会跟随明暗，而不会退化成一片深黑。
  */
-export const WORKBENCH_CSS = `${tokenLayerCss()}\n${toWorkbenchTokens(RAW_CSS)}`
+export const WORKBENCH_CSS = [
+  tokenLayerCss(), toWorkbenchTokens(RAW_CSS), WORKBENCH_THEME_CSS, APPEARANCE_CONTROLS_CSS,
+  DASHBOARD_CSS, PLAN_APPEARANCE_CSS, WORKBENCH_LAYOUT_CSS,
+  CALENDAR_LAYOUT_CSS, TASK_LAYOUT_CSS, LIBRARY_LAYOUT_CSS,
+].join('\n')

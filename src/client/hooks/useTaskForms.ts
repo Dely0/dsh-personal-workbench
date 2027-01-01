@@ -5,7 +5,7 @@
  * `formWorkspace` 落在目录选择器那一簇里），写入口也散在各处：
  * - `setShowForm` 有两个语义不同的调用点 —— 工具栏「新建」是**开关** `(v) => !v`，
  *   弹窗的 `onClose`/「取消」/创建成功是**关闭** `false`。设计模式 3 明令不同语义不许合并，
- *   所以这里给两个动作：`toggleCreate()` 与 `closeCreate()`（逐字保留各自的写法）。
+ *   所以这里保留两个动作：`toggleCreate()` 与仅关闭当前实例的 `closeCreate()`。
  * - `setEditDraft` 有 12 处逐字段的 `(prev) => prev === null ? prev : { ...prev, X }`，
  *   同一语义（null 安全地改一格）写了 12 遍 —— 收成 `patchDraft(patch)` 一处（§0 去重）。
  *
@@ -36,7 +36,7 @@ export interface UseTaskFormsResult {
    */
   formWorkspace: string
   actions: {
-    /** 工具栏「新建」：开关（与拆分前 `setShowForm((v) => !v)` 逐字一致）。 */
+    /** 工具栏「新建」切换打开和关闭状态。 */
     toggleCreate: () => void
     /** 关闭新建弹窗：`onClose` / 「取消」/ 创建成功三处共用。 */
     closeCreate: () => void
@@ -61,30 +61,39 @@ export interface UseTaskFormsResult {
 }
 
 export function useTaskForms(): UseTaskFormsResult {
-  const [showForm, setShowForm] = useState(false)
-  const [subtaskParent, setSubtaskParent] = useState<Task | null>(null)
+  // 关闭动作捕获提交时的表单实例。即使取消后又打开同一父任务，旧回调也不能关掉新表单。
+  const [createForm, setCreateForm] = useState<symbol | null>(null)
+  const [subtaskForm, setSubtaskForm] = useState<{ parent: Task } | null>(null)
   const [editDraft, setEditDraft] = useState<TaskEditDraft | null>(null)
   const [formWorkspace, setFormWorkspace] = useState('')
 
   /** 新建任务表单每次打开都从空白开始（否则上一次"浏览…"选的目录会留在下一次）。 */
-  useEffect(() => { if (showForm) setFormWorkspace('') }, [showForm])
+  useEffect(() => { if (createForm !== null) setFormWorkspace('') }, [createForm])
 
-  const toggleCreate = useCallback((): void => { setShowForm((v) => !v) }, [])
-  const closeCreate = useCallback((): void => { setShowForm(false) }, [])
+  const toggleCreate = useCallback((): void => {
+    const instance = Symbol()
+    setCreateForm((current) => current === null ? instance : null)
+  }, [])
+  const closeCreate = useCallback((): void => {
+    setCreateForm((current) => current === createForm ? null : current)
+  }, [createForm])
   const openEdit = useCallback((draft: TaskEditDraft): void => { setEditDraft(draft) }, [])
   const closeEdit = useCallback((): void => { setEditDraft(null) }, [])
   const patchDraft = useCallback((patch: Partial<TaskEditDraft>): void => {
     setEditDraft((prev) => (prev === null ? prev : { ...prev, ...patch }))
   }, [])
-  const setSubtaskParentAction = useCallback((task: Task | null): void => { setSubtaskParent(task) }, [])
+  const setSubtaskParentAction = useCallback((task: Task | null): void => {
+    if (task !== null) setSubtaskForm({ parent: task })
+    else setSubtaskForm((current) => current === subtaskForm ? null : current)
+  }, [subtaskForm])
   const setFormWorkspaceAction = useCallback((path: string): void => { setFormWorkspace(path) }, [])
   const dismissOnTaskChange = useCallback((): void => {
-    setEditDraft(null); setSubtaskParent(null)
+    setEditDraft(null); setSubtaskForm(null)
   }, [])
 
   return {
-    showForm,
-    subtaskParent,
+    showForm: createForm !== null,
+    subtaskParent: subtaskForm?.parent ?? null,
     editDraft,
     formWorkspace,
     actions: {

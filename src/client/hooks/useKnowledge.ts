@@ -10,7 +10,7 @@
  * ⚠️ 依赖方向（设计 §3）：本文件是**纯 .ts**（不写 JSX，视图在 `views/` 里），
  * 只 import 纯模块与共享契约，**不得** import `index.tsx`；跨域协作由入口注入类型化回调。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api.js'
 import {
   EMPTY_KNOWLEDGE_FILTERS, reconcileKnowledgeKinds, selectedKind,
@@ -134,6 +134,7 @@ export type StartAISessionFn = (
 export interface UseKnowledgeInput {
   /** 当前视图：进入 `knowledge` 时才拉数据（与拆分前同一门控）。 */
   activeView: string
+  focus?: boolean
   /** 按 kind 取字典（来自任务域的只读派生）。 */
   dictOf: KnowledgeDictFn
   /** 共享的忙碌标志（原样读写，属于 AI 会话域）。 */
@@ -180,6 +181,9 @@ export interface UseKnowledgeResult {
   currentKind: string
   /** 右侧详情：选中的条目与它的编辑态。 */
   selected: KnowledgeEntry | null
+  reading: KnowledgeEntry | null
+  readerOpen: boolean
+  closeReader: () => void
   draft: KnowledgeDraft | null
   editId: string | null
   /**
@@ -217,7 +221,12 @@ export function useKnowledge(input: UseKnowledgeInput): UseKnowledgeResult {
    * 判定全部交给 `listPresentation.ts`，这里只存状态、不存"哪些条目可见"。
    */
   const [filters, setFilters] = useState<KnowledgeFilters>(() => readKnowledgeFilters())
-  const [selected, setSelected] = useState<KnowledgeEntry | null>(null)
+  const [selected, setSelection] = useState<KnowledgeEntry | null>(null)
+  const [readerOpen, setReaderOpen] = useState(false)
+  const setSelected = useCallback((entry: KnowledgeEntry | null) => {
+    setSelection(entry)
+    setReaderOpen(entry !== null)
+  }, [])
   const [draft, setDraft] = useState<KnowledgeDraft | null>(null)
   const [editId, setEditId] = useState<string | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
@@ -230,13 +239,22 @@ export function useKnowledge(input: UseKnowledgeInput): UseKnowledgeResult {
   /**
    * 知识库：一次取回后**全部在客户端**搜索/筛选/排序/分页 —— 千级规模下每次敲字都打库是不可接受的。
    */
+  const loadSequence = useRef(0)
   const reload = useCallback(async (): Promise<void> => {
+    const request = ++loadSequence.current
     const res = await api<{ entries: KnowledgeEntry[] }>('/api/workbench/knowledge')
+    if (request !== loadSequence.current) return
     setEntries(res.entries)
+    setSelection(prev => prev && (res.entries.find(entry => entry.id === prev.id) ?? null))
   }, [])
   useEffect(() => {
-    if (activeView === 'knowledge') void reload().catch(() => undefined)
-  }, [activeView, reload, refreshKey])
+    if (activeView !== 'knowledge') return
+    let current = true
+    void reload().catch((error: unknown) => {
+      if (current) setError(error instanceof Error ? error.message : String(error))
+    })
+    return () => { current = false; loadSequence.current++ }
+  }, [activeView, reload, refreshKey, setError])
 
   const dicts = useMemo(() => dictOf('knowledge_kind'), [dictOf])
   /**
@@ -247,6 +265,7 @@ export function useKnowledge(input: UseKnowledgeInput): UseKnowledgeResult {
    */
   const page = useMemo(() => buildListPage<ContentItem>({
     items: entries.map(toContentItem),
+    includeOtherTags: input.focus,
     query: {
       tab: selectedKind(filters),
       keyword: filters.keyword,
@@ -259,10 +278,11 @@ export function useKnowledge(input: UseKnowledgeInput): UseKnowledgeResult {
     now: Date.now(),
     tabOf: (entry) => entry.kindCode,
     tabCodes: dicts.map((d) => d.code),
-  }), [entries, filters, dicts])
+  }), [entries, filters, dicts, input.focus])
 
   /** 唯一的筛选状态入口：改状态。落盘交给下面的 effect —— **不在 setState 更新函数里写存储**。 */
   const updateFilters = useCallback((patch: Partial<KnowledgeFilters>) => {
+    setReaderOpen(false)
     setFilters((prev) => ({ ...prev, ...patch }))
   }, [])
   /**
@@ -361,8 +381,14 @@ export function useKnowledge(input: UseKnowledgeInput): UseKnowledgeResult {
     }
   }
 
+  // 展示当前页首项不代表主动打开抽屉。跨页跳转到的指定条目优先。
+  const firstId = page.groups[0]?.items[0]?.id
+  const onPage = selected && page.groups.some(group => group.items.some(entry => entry.id === selected.id))
+  const reading = selected && (readerOpen || draft || onPage) ? selected : entries.find(entry => entry.id === firstId) ?? null
+
   return {
     entries, filters, page, dicts,
+    reading, readerOpen: readerOpen && selected !== null, closeReader: () => setReaderOpen(false),
     currentKind: selectedKind(filters),
     selected, draft, editId, setSelected,
     refreshKey,
@@ -375,10 +401,14 @@ export function useKnowledge(input: UseKnowledgeInput): UseKnowledgeResult {
       setEditId(null); setDraft(null); setSelected(entry)
     },
     startCreate: (seed) => { setEditId(null); setDraft({ title: '', contentMd: '', kindCode: 'note', tags: '', sourceTaskId: '', sourceReviewId: '', fileLink: '', ...(seed ?? {}) }) },
-    startEdit: (entry) => setDraft({
-      title: entry.title, contentMd: entry.contentMd, kindCode: entry.kindCode, tags: entry.tags.join(', '),
-      sourceTaskId: entry.sourceTaskId ?? '', sourceReviewId: entry.sourceReviewId ?? '', fileLink: entry.fileLink ?? '',
-    }),
+    startEdit: (entry) => {
+      setEditId(entry.id)
+      setSelected(entry)
+      setDraft({
+        title: entry.title, contentMd: entry.contentMd, kindCode: entry.kindCode, tags: entry.tags.join(', '),
+        sourceTaskId: entry.sourceTaskId ?? '', sourceReviewId: entry.sourceReviewId ?? '', fileLink: entry.fileLink ?? '',
+      })
+    },
     patchDraft: (patch) => setDraft((prev) => (prev === null ? prev : { ...prev, ...patch })),
     closeDraft: () => { setDraft(null); setEditId(null) },
     filePicker: {

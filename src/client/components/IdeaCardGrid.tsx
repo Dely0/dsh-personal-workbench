@@ -71,8 +71,9 @@ export function folderMenuAnchor(
   return { anchor: { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }, viewport }
 }
 
-export function IdeaCardGrid({ ideas, dicts, selectedId, pickedIds, clusters, onOpen, onTogglePick, onFileInto, onCreateFolder }: {
+export function IdeaCardGrid({ ideas, focus, dicts, selectedId, pickedIds, clusters, onOpen, onTogglePick, onFileInto, onCreateFolder }: {
   ideas: readonly IdeaCardItem[]
+  focus?: boolean
   dicts: readonly Dict[]
   selectedId: string | undefined
   pickedIds: ReadonlySet<string>
@@ -154,7 +155,10 @@ export function IdeaCardGrid({ ideas, dicts, selectedId, pickedIds, clusters, on
               className={classes.join(' ')}
               data-idea-card={idea.id}
               style={{ ['--wb-idea-color' as string]: color }}
-              onClick={() => onOpen(idea)}
+              onClick={event => {
+                event.currentTarget.querySelector<HTMLElement>('.wb-idea-open')?.focus({ preventScroll: true })
+                onOpen(idea)
+              }}
             >
               <button
                 type="button"
@@ -166,8 +170,12 @@ export function IdeaCardGrid({ ideas, dicts, selectedId, pickedIds, clusters, on
               >
                 ✓
               </button>
-              <div className="wb-idea-title">{idea.title}</div>
+              <button type="button" className="wb-idea-title wb-idea-open" aria-current={selectedId === idea.id}>{idea.title}</button>
               <div className="wb-idea-sum2">{idea.body.replace(/\n/g, ' ')}</div>
+              {focus && <div className="wb-card-folders">
+                {idea.clusterIds.length === 0 && <span>{t('未归类')}</span>}
+                {clusters.filter(folder => idea.clusterIds.includes(folder.id)).map(folder => <span key={folder.id}>{folder.title}</span>)}
+              </div>}
               <div className="wb-idea-foot2">
                 <span className="wb-kb-chip" style={{ background: `color-mix(in srgb, ${color} 16%, transparent)`, color, border: `1px solid color-mix(in srgb, ${color} 45%, transparent)` }}>{dict?.name ?? idea.kindCode}</span>
                 {idea.tags.slice(0, 3).map((tag) => <span key={tag} className="wb-kb-tg">#{tag}</span>)}

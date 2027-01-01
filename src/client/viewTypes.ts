@@ -26,7 +26,7 @@ export interface Task {
   effectiveWorkspacePath: string | null
   /** 显式进度 0–99（`100` 不落库，见 `shared/taskProgress.ts`）。旧服务端不下发时为 undefined。 */
   progressPercent?: number
-  archived: boolean
+  archived: boolean | 0 | 1
   extra: Record<string, unknown>
   recurrenceCode: string | null
   recurrenceRule: Record<string, unknown>
@@ -46,7 +46,7 @@ export interface Task {
  * `taskStatusCode` 由服务端给出（`missing` = 任务已删除）——计划行照旧保留，
  * 界面据此标注并禁用会操作任务的按钮（T2/D07）。
  */
-export interface DailyPlanItemView { taskId: string; order: number; title: string; note: string; minutes?: number; effortDone?: boolean; taskStatusCode?: string }
+export interface DailyPlanItemView { taskId: string; order: number; title: string; note: string; minutes?: number; effortDone?: boolean; taskStatusCode?: string; taskPriorityCode?: string }
 /**
  * 一份每日计划。`readable=false` 表示 `items_json` 整体无法解析：
  * 容量必须显示"不可计算"而不是 0，界面也不得假装这份计划可用（requirements §4.2/§5.2）。

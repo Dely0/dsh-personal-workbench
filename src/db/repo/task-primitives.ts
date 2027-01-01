@@ -57,6 +57,31 @@ function readAncestorRow(db: DatabaseSync, id: string): AncestorRow | undefined 
   return { id: row.id, parentId: row.parent_id, dueAt: row.due_at, workspacePath: row.workspace_path, archived: row.archived }
 }
 
+/** 一次读取/一次请求内复用的祖先原始行 resolver（调用方持有，不跨查询缓存）。 */
+export type AncestorRowResolver = (id: string) => AncestorRow | undefined
+
+type AncestorSeedRow = Pick<RawTaskRow, 'id' | 'parent_id' | 'due_at' | 'workspace_path' | 'archived'>
+
+/**
+ * 新建一个**请求内**复用的原始行 resolver。
+ *
+ * `seedRows` 把本次查询已读到的原始行放进内存映射（全量 listTasks 场景零祖先 SQL）；
+ * 映射里没有的祖先才按需回查一次并缓存。缓存只活在返回函数里，绝不能提升为模块级状态，
+ * 否则更新父任务后的新请求会读到陈旧继承值。
+ */
+export function createAncestorRowResolver(db: DatabaseSync, seedRows: Iterable<AncestorSeedRow> = []): AncestorRowResolver {
+  const cache = new Map<string, AncestorRow | undefined>()
+  for (const row of seedRows) {
+    cache.set(row.id, { id: row.id, parentId: row.parent_id, dueAt: row.due_at, workspacePath: row.workspace_path, archived: row.archived })
+  }
+  return (id) => {
+    if (cache.has(id)) return cache.get(id)
+    const row = readAncestorRow(db, id)
+    cache.set(id, row)
+    return row
+  }
+}
+
 /**
  * **唯一**一份「沿 parent_id 向上走父链」的实现：有效截止继承、有效工作区继承、
  * 归档祖先判定与环检测（isDescendantOf）全部复用它，避免同一模式被复制多份。
@@ -90,7 +115,13 @@ export function walkUpAncestors<T>(
 /** 向上查找最近一个有截止时间的祖先（含自身）。带深度/防环保护。 */
 export function effectiveDueAtForTask(db: DatabaseSync, task: Pick<TaskRow, 'id' | 'parentId' | 'dueAt'>): string | null {
   if (task.dueAt !== null) return task.dueAt
-  return walkUpAncestors((id) => readAncestorRow(db, id), task.id, task.parentId, (row) => row.dueAt ?? undefined) ?? null
+  return effectiveDueAtWithResolver(task, createAncestorRowResolver(db))
+}
+
+/** 用调用方提供的请求内 resolver 计算有效截止；复用唯一 walkUpAncestors。 */
+export function effectiveDueAtWithResolver(task: Pick<TaskRow, 'id' | 'parentId' | 'dueAt'>, resolve: AncestorRowResolver): string | null {
+  if (task.dueAt !== null) return task.dueAt
+  return walkUpAncestors(resolve, task.id, task.parentId, (row) => row.dueAt ?? undefined) ?? null
 }
 
 /**
@@ -103,7 +134,16 @@ export function effectiveWorkspacePathForTask(
   task: Pick<TaskRow, 'id' | 'parentId' | 'workspacePath'>,
 ): string | null {
   if (task.workspacePath !== null) return task.workspacePath
-  return walkUpAncestors((id) => readAncestorRow(db, id), task.id, task.parentId, (row) => row.workspacePath ?? undefined) ?? null
+  return effectiveWorkspacePathWithResolver(task, createAncestorRowResolver(db))
+}
+
+/** 用调用方提供的请求内 resolver 计算有效工作区；与截止字段各自独立向上查找。 */
+export function effectiveWorkspacePathWithResolver(
+  task: Pick<TaskRow, 'id' | 'parentId' | 'workspacePath'>,
+  resolve: AncestorRowResolver,
+): string | null {
+  if (task.workspacePath !== null) return task.workspacePath
+  return walkUpAncestors(resolve, task.id, task.parentId, (row) => row.workspacePath ?? undefined) ?? null
 }
 
 /**
@@ -124,8 +164,9 @@ export function isDescendantOf(db: DatabaseSync, candidateId: string, ancestorId
   ) === true
 }
 
-export function parseTask(row: RawTaskRow | undefined, db?: DatabaseSync): TaskRow | undefined {
+export function parseTask(row: RawTaskRow | undefined, db?: DatabaseSync, resolve?: AncestorRowResolver): TaskRow | undefined {
   if (row === undefined) return undefined
+  const resolver = db === undefined ? undefined : resolve ?? createAncestorRowResolver(db, [row])
   const task: TaskRow = {
     id: row.id,
     parentId: row.parent_id,
@@ -136,15 +177,17 @@ export function parseTask(row: RawTaskRow | undefined, db?: DatabaseSync): TaskR
     priorityCode: row.priority_code,
     aiPolicyCode: row.ai_policy_code,
     dueAt: row.due_at,
-    effectiveDueAt: db === undefined ? row.due_at : effectiveDueAtForTask(db, { id: row.id, parentId: row.parent_id, dueAt: row.due_at }),
+    effectiveDueAt: resolver === undefined
+      ? row.due_at
+      : effectiveDueAtWithResolver({ id: row.id, parentId: row.parent_id, dueAt: row.due_at }, resolver),
     allDay: row.all_day,
     estimatedMinutes: row.estimated_minutes,
     source: row.source,
     workspacePath: row.workspace_path,
     progressPercent: typeof row.progress_percent === 'number' ? row.progress_percent : 0,
-    effectiveWorkspacePath: db === undefined
+    effectiveWorkspacePath: resolver === undefined
       ? row.workspace_path
-      : effectiveWorkspacePathForTask(db, { id: row.id, parentId: row.parent_id, workspacePath: row.workspace_path }),
+      : effectiveWorkspacePathWithResolver({ id: row.id, parentId: row.parent_id, workspacePath: row.workspace_path }, resolver),
     archived: row.archived,
     extra: JSON.parse(row.extra) as Record<string, unknown>,
     recurrenceCode: row.recurrence_code,

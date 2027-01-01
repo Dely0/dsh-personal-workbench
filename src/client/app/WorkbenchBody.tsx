@@ -1,16 +1,7 @@
-/**
- * D17 / P7-2：`WorkbenchApp` 的**主体** JSX（搬迁前 index.tsx 的第 1003–1182 行）。
- *
- * 逐字搬出 —— 内层行的缩进一个字没改，只把外层标签挪进本文件的 `return`，
- * 所以拼装出来的 DOM 与拆分前逐层一致（弹窗刻意留在原来的位置上，不改层叠顺序）。
- *
- * 依赖以 `WorkbenchAssembly` 整体注入，这里只**解构自己真正用到的那几个** ——
- * 解构名与入口里的局部名逐个一致（不把 `selected` 改写成 `data.selected`，
- * 既有判据锚的就是这些原文）。
- */
+/** 工作台主体保留同一套列表、详情和表单，布局切换仅改变呈现。 */
 import type { WorkbenchAssembly } from './assembly.js'
 import { SettingsModal } from '../components/SettingsModal.js'
-import { startOfWeek } from '../format.js'
+import { DetailRegion } from '../components/DetailRegion.js'
 import { readNotificationCtor, requestNotificationPermission, sendSystemNotification } from '../notificationCapability.js'
 import { CalendarView } from '../views/CalendarView.js'
 import { IdeasDetailPane } from '../views/IdeasDetailPane.js'
@@ -27,18 +18,32 @@ export function WorkbenchBody(props: WorkbenchAssembly): JSX.Element {
   const { bootstrap, childrenOf, dictOf, dicts, pendingMap, selected, taskKnowledge, tasks } = props.data
   const { archiveSelectedTask, completeTaskFromProgress, createSubtask, patchTask, restoreTask, saveProgress } = props.data.actions
   const { addingPlanTaskId, calMode, capacity, capacityEdit, capacityExpanded, cursor, dayPanel, monthGrid, picked, weekDays } = props.day
-  const { addTaskToPlan, moveMonth, moveWeek, setCalMode, setCapacityEdit, setCapacityExpanded, setCursor, setPicked } = props.day.actions
+  const { addTaskToPlan, goToday, moveCalendar, setCalMode, setCapacityEdit, setCapacityExpanded, setPicked } = props.day.actions
   const { draftProblems } = props.draftsApi
   const { setDraftProblems } = props.draftsApi.actions
   const { pushToast, setError, setNotice } = props.feedback.actions
   const { editDraft, subtaskParent } = props.forms
   const { view } = props.nav
+  const focus = props.appearance.layout === 'focus'
   const { setView } = props.nav.actions
   const { dictEditCode, dictError, dictForm, dictKind, recallLog, recallSessionOff, settings, settingsSaving, showSettings } = props.prefs
   const { deleteDictionaryEntry, loadRecallLog, recallSessionRestore, saveDictionaryEntry, saveIncludeOverdue, saveSettings, setDictEditCode, setDictError, setDictForm, setDictKind, setSettings, setShowSettings, toggleDictionaryEntry } = props.prefs.actions
   const { notifyPerm, reminderBusy, reminderChannel, reminderOptions, reminderPolicy } = props.remindersApi
   const { addTaskReminder, loadReminderChannel, resetReminderState, saveReminderPolicy, saveReminderTarget, sendReminderTest, setNotifyPerm, setReminderChannel, setReminderPolicy } = props.remindersApi.actions
   const { aiSessionUsable, dayPanelProps, detail, forms, ideas, knowledge, linkExistingSession, linkedSessionIds, now, openQuickEntry, openTask, openTaskById, runtime, saveDailyCapacity, sessionCandidates, sessionListSnapshot, taskList } = props
+  const reading = focus && view === 'knowledge' ? knowledge.reading : knowledge.selected
+  const editing = view === 'knowledge' ? knowledge.draft !== null
+    : view === 'ideas' ? ideas.draft !== null
+    : selected !== null && (editDraft !== null || subtaskParent?.id === selected.task.id)
+  const detailId = view === 'knowledge' ? reading?.id : view === 'ideas'
+    ? (ideas.selectedCluster?.id ?? ideas.selectedIdea?.id) : selected?.task.id
+  function closeDetail() {
+    if (view === 'knowledge') {
+      knowledge.closeDraft()
+      knowledge.closeReader()
+    } else if (view === 'ideas') ideas.actions.closeDetail()
+    else props.data.actions.clearSelectedTask()
+  }
   return (
     <div className="wb-body">
         {draftProblems.length > 0 && (
@@ -56,7 +61,7 @@ export function WorkbenchBody(props: WorkbenchAssembly): JSX.Element {
             <button className="wb-btn" style={{ marginTop: 6 }} onClick={() => setDraftProblems([])}>知道了，关闭提示</button>
           </div>
         )}
-        <div className="wb-nav">
+        <div className="wb-nav" tabIndex={-1}>
       {showSettings && (
         <SettingsModal
           settings={settings}
@@ -153,6 +158,9 @@ export function WorkbenchBody(props: WorkbenchAssembly): JSX.Element {
       )}
           {view === 'today' && (
             <TodayPane
+              focus={focus}
+              now={now}
+              charts={props.chartVisibility}
               stats={bootstrap?.stats}
               capacity={capacity}
               capacityEdit={capacityEdit}
@@ -175,6 +183,7 @@ export function WorkbenchBody(props: WorkbenchAssembly): JSX.Element {
           )}
           {view === 'calendar' && (
             <CalendarView
+              focus={focus}
               calMode={calMode}
               cursor={cursor}
               now={now}
@@ -183,9 +192,8 @@ export function WorkbenchBody(props: WorkbenchAssembly): JSX.Element {
               monthGrid={monthGrid}
               tasks={tasks}
               dayPanelProps={dayPanelProps}
-              onMoveWeek={moveWeek}
-              onMoveMonth={moveMonth}
-              onToday={() => (calMode === 'week' ? setCursor(startOfWeek(now)) : setCursor(new Date(now.getFullYear(), now.getMonth(), 1)))}
+              onMove={moveCalendar}
+              onToday={goToday}
               onPick={setPicked}
               onCalModeChange={setCalMode}
               onStartPlanAISession={(d) => void startAISession('plan', null, d)}
@@ -194,18 +202,24 @@ export function WorkbenchBody(props: WorkbenchAssembly): JSX.Element {
             />
           )}
 
-          {view === 'knowledge' && <KnowledgeListView model={knowledge} dictOf={dictOf} busy={busy} />}
+          {view === 'knowledge' && <KnowledgeListView focus={focus} model={knowledge} dictOf={dictOf} busy={busy} />}
 
-          {view === 'ideas' && <IdeasListView model={ideas} dictOf={dictOf} busy={busy} startAISession={startAISession} />}
+          {view === 'ideas' && <IdeasListView focus={focus} model={ideas} dictOf={dictOf} busy={busy} startAISession={startAISession} />}
 
-          {view === 'list' && <TaskListView model={taskList} dictOf={dictOf} dicts={dicts} selectedId={selected?.task.id} pending={pendingMap} childrenOf={childrenOf} onOpen={openTask} />}
+          {view === 'list' && <TaskListView focus={focus} model={taskList} dictOf={dictOf} dicts={dicts} selectedId={selected?.task.id} pending={pendingMap} childrenOf={childrenOf} onOpen={openTask} />}
         </div>
 
-        <div className="wb-detail">
+        <DetailRegion
+          view={view}
+          selectedId={detailId}
+          editing={editing}
+          readerOpen={view === 'knowledge' && knowledge.readerOpen}
+          onClose={closeDetail}
+        >
           {view === 'ideas'
             ? <IdeasDetailPane model={ideas} dictOf={dictOf} busy={busy} startAISession={startAISession} />
             : view === 'knowledge'
-            ? <KnowledgeDetailPane model={knowledge} tasks={tasks} dictOf={dictOf} setError={setError} setNotice={setNotice} openTaskById={openTaskById} />
+            ? <KnowledgeDetailPane model={knowledge} entry={reading} tasks={tasks} dictOf={dictOf} setError={setError} setNotice={setNotice} openTaskById={openTaskById} />
             : (
               <TaskDetailPane
                 selected={selected}
@@ -242,7 +256,7 @@ export function WorkbenchBody(props: WorkbenchAssembly): JSX.Element {
                 resetReminderState={resetReminderState}
               />
             )}
-        </div>
+        </DetailRegion>
     </div>
   )
 }

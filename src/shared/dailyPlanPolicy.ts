@@ -1056,7 +1056,7 @@ export interface CapacityPlanRow {
   /** 计划投入快照（**权威数字**，不随任务估时变化）。 */
   minutes: number
   effortDone: boolean
-  band: 'p0' | 'p1' | 'p2' | 'p3'
+  band: 'p0' | 'p1' | 'p2' | 'p3' | 'unknown'
   statusCode: string
   /** 库里已经查不到这个 taskId（"任务不存在"：保留 title/minutes，不能操作）。 */
   taskMissing: boolean
@@ -1101,7 +1101,7 @@ export interface CapacityLedger {
   over: boolean
   /** 条形分母 = max(可投入, 已排, 1)。 */
   total: number
-  byPriority: Record<'p0' | 'p1' | 'p2' | 'p3', number>
+  byPriority: Record<'p0' | 'p1' | 'p2' | 'p3', number> & { unknown?: number }
   plannedCount: number
   bySource: Record<CapacityRowSource, number>
   plannedItems: CapacityPlanRow[]
@@ -1124,6 +1124,9 @@ export interface ComputeCapacityLedgerInput {
     title?: string
     minutes: unknown
     effortDone?: boolean
+    /** 接口只读投影，未加载归档列表时仍能还原历史投入。 */
+    taskStatusCode?: string
+    taskPriorityCode?: string
   }>
   /** 该日计划是否存在（不存在 ≠ 不可解析）。 */
   planExists: boolean
@@ -1164,9 +1167,13 @@ export function computeCapacityLedger(input: ComputeCapacityLedgerInput): Capaci
         ? 'plan-manual'
         : 'plan-imported'
 
-  const taskById = new Map(input.tasks.map((task) => [task.id, task]))
+  // 归档列表按需加载。恢复后同一 ID 可能同时出现在活动列表和旧缓存中。
+  const taskById = new Map<string, PlanCandidateTask>()
+  for (const task of input.tasks) {
+    if (!taskById.has(task.id) || !archivedFlag(task.archived)) taskById.set(task.id, task)
+  }
   const plannedItems: CapacityPlanRow[] = []
-  const byPriority: Record<'p0' | 'p1' | 'p2' | 'p3', number> = { p0: 0, p1: 0, p2: 0, p3: 0 }
+  const byPriority: CapacityLedger['byPriority'] = { p0: 0, p1: 0, p2: 0, p3: 0 }
   let planned = 0
   let doneMinutes = 0
 
@@ -1185,16 +1192,23 @@ export function computeCapacityLedger(input: ComputeCapacityLedgerInput): Capaci
       }
       const minutes = check.ok ? check.value : DEFAULT_PLAN_MINUTES
       const task = taskById.get(item.taskId)
+      // 活动记录优先。仅有归档缓存时先看本次接口投影，旧接口没传时再使用缓存。
+      const active = task && !archivedFlag(task.archived) ? task : undefined
+      const statusCode = active?.statusCode ?? item.taskStatusCode ?? (task ? 'archived' : 'missing')
+      const taskMissing = statusCode === 'missing'
+      const priority = taskMissing ? undefined : active?.priorityCode ?? item.taskPriorityCode ?? task?.priorityCode
+      const band = priority === 'p0' || priority === 'p1' || priority === 'p2' || priority === 'p3' ? priority : 'unknown'
+      if (band === 'unknown') diagnostics.push(`第 ${index + 1} 项（${item.taskId}）优先级未知，保留 ${minutes} 分钟投入`)
       const row: CapacityPlanRow = {
         taskId: item.taskId,
         order: item.order,
         title: item.title !== undefined && item.title !== '' ? item.title : (task?.title ?? item.taskId),
         minutes,
         effortDone: item.effortDone === true,
-        band: candidateBand(task?.priorityCode ?? 'p3'),
-        statusCode: task?.statusCode ?? 'missing',
-        taskMissing: task === undefined,
-        taskClosed: task !== undefined && !isOpenTask({ statusCode: task.statusCode, archived: archivedFlag(task.archived) }),
+        band,
+        statusCode,
+        taskMissing,
+        taskClosed: !taskMissing && !isOpenTask({ statusCode, archived: statusCode === 'archived' ? 1 : 0 }),
         source,
       }
       plannedItems.push(row)
@@ -1202,13 +1216,13 @@ export function computeCapacityLedger(input: ComputeCapacityLedgerInput): Capaci
       forCandidates.push({ taskId: item.taskId, order: item.order, minutes })
       planned += minutes
       if (row.effortDone) doneMinutes += minutes
-      byPriority[row.band] += minutes
+      byPriority[row.band] = (byPriority[row.band] ?? 0) + minutes
       bySource[source] += 1
     })
   }
 
   const candidateResult = planCandidates({
-    tasks: input.tasks,
+    tasks: taskById.size === input.tasks.length ? input.tasks : Array.from(taskById.values()),
     planItems: forCandidates,
     dayStartMs: input.dayStartMs,
     dayEndMs: input.dayEndMs,

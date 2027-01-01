@@ -35,6 +35,7 @@ os.chdir(ROOT)
 
 INDEX_PATH = os.path.join("src", "client", "index.tsx")
 TASK_DATA_HOOK_PATH = os.path.normpath(os.path.join("src", "client", "hooks", "useTaskData.ts"))
+REQUESTS_PATH = os.path.normpath("src/client/taskRequests.ts")
 SETTINGS_HOOK_PATH = os.path.normpath(os.path.join("src", "client", "hooks", "useWorkbenchSettings.ts"))
 
 failures: list[str] = []
@@ -86,6 +87,7 @@ INDEX = SOURCES[os.path.normpath(INDEX_PATH)]
 INDEX_BARE = STRIPPED[os.path.normpath(INDEX_PATH)]
 TASK_DATA = SOURCES[TASK_DATA_HOOK_PATH]
 TASK_DATA_BARE = STRIPPED[TASK_DATA_HOOK_PATH]
+REQUESTS = STRIPPED[REQUESTS_PATH]
 SETTINGS = SOURCES[SETTINGS_HOOK_PATH]
 SETTINGS_BARE = STRIPPED[SETTINGS_HOOK_PATH]
 # D17/P7-2 起 JSX 分四段搬进 src/client/app/ —— 视图装配层的调用点原文都在那里。
@@ -165,10 +167,10 @@ for snippet, home in OWNED.items():
 
 # 路由字面量：这几条只该出现在本批的域 hook 里
 ROUTES = {
-    "`/api/workbench/tasks/${id}/archive`": TASK_DATA_HOOK_PATH,
+    "'/api/workbench/tasks/' + task.id + '/archive'": REQUESTS_PATH,
     "`/api/workbench/tasks/${taskId}/restore`": TASK_DATA_HOOK_PATH,
     "`/api/workbench/tasks/${taskId}/sessions`": TASK_DATA_HOOK_PATH,
-    "'/api/workbench/tasks'": TASK_DATA_HOOK_PATH,
+    "'/api/workbench/tasks'": REQUESTS_PATH,
 }
 for snippet, home in ROUTES.items():
     owners = owners_of(snippet)
@@ -192,15 +194,16 @@ check("saveIncludeOverdue" in SETTINGS_BARE and "saveDailyCapacity" in SETTINGS_
 # ---------------------------------------------------------------- §3 HTTP 归属与纯度
 print("\n§3 HTTP 归属与纯度")
 
-check("fetch(" not in TASK_DATA_BARE, "任务数据域 hook 不用原生 fetch（统一走 api）")
+check("fetch(" not in TASK_DATA_BARE + REQUESTS, "任务数据域与请求模块统一走 api")
 check("fetch(" not in SETTINGS_BARE, "设置域 hook 不用原生 fetch（统一走 api）")
-check("setInterval(" not in TASK_DATA_BARE and "setTimeout(" not in TASK_DATA_BARE,
-      "任务数据域 hook 里没有定时器")
+check(not any(timer in TASK_DATA_BARE + REQUESTS for timer in ("setInterval(", "setTimeout(")),
+      "任务数据域与请求模块没有定时器")
 check("setInterval(" not in SETTINGS_BARE and "setTimeout(" not in SETTINGS_BARE,
       "设置域 hook 里没有定时器")
 check("window.confirm(" in TASK_DATA_BARE,
       "归档确认的 `window.confirm` 随整条用例进域（本 hook 早有 completeTaskFromProgress 的同类口径）")
-check("not found" in TASK_DATA_BARE, "归档的 not-found 自愈分支仍在（搬的是整条用例，不是只搬请求）")
+check("not found" in REQUESTS and "commands.archiveTask(" in TASK_DATA_BARE,
+      "归档动作委托请求模块，保留 not-found 自愈分支")
 
 for route in ["/api/workbench/tasks/${id}/archive", "/api/workbench/tasks/${taskId}/restore",
               "/api/workbench/tasks/${taskId}/sessions", "/api/workbench/settings"]:

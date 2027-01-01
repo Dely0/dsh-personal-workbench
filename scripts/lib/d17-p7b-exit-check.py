@@ -128,16 +128,16 @@ for key, tag in [("header", "WorkbenchHeader"), ("overlays", "WorkbenchOverlays"
 body = app_body()
 check(body is not None, "WorkbenchApp 函数体可定位（大括号配对）")
 
-# 体内 JSX 标签只剩 5 个（四段 + ToastHost）。只看 `return (` 之后那一段 ——
+# 体内 JSX 标签只剩 6 个（I18nProvider + 四段 + ToastHost）。只看 `return (` 之后那一段 ——
 # 函数体前半是 TypeScript，`useRef<StartAISessionFn | null>` 这类泛型会被当成标签误计。
 body_tags: list[str] = []
 if body is not None:
     tail = body[body.rfind("  return ("):]
     body_tags = re.findall(r"<[A-Z][A-Za-z0-9]*[\s/>]", strip_comments(tail))
     body_tags = [t[:-1] for t in body_tags]
-    check(len(body_tags) == 5 and sorted(body_tags) == sorted(
-        ["<WorkbenchHeader", "<WorkbenchOverlays", "<WorkbenchBody", "<WorkbenchDialogs", "<ToastHost"]),
-        f"return 块里只剩 5 个组件标签（四段 + ToastHost），实测 {sorted(body_tags)}")
+    check(body_tags == ["<I18nProvider", "<WorkbenchHeader", "<WorkbenchOverlays", "<WorkbenchBody",
+                        "<WorkbenchDialogs", "<ToastHost"],
+          f"return 块仅有语言上下文、四段和 ToastHost，顺序实测 {body_tags}")
 
 # 本批搬走的 JSX 锚点，入口剥注释后必须一处都不剩。
 MOVED_JSX = ["<TodayPane", "<CalendarView", "<TaskListView", "<TaskDetailPane", "<IdeasListView",

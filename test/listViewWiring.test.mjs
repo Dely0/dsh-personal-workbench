@@ -28,6 +28,7 @@ const ideasViewSource = read('src/client/views/IdeasListView.tsx')
 // D17/P3-1：任务页左侧列表域搬到这两处（判据跟着实现走，见设计 §8.1）
 const taskListHookSource = read('src/client/hooks/useTaskListModel.ts')
 const taskListViewSource = read('src/client/views/TaskListView.tsx')
+const dayPanelModelSource = read('src/client/dayPanelModel.ts')
 const knowledgeSource = read('src/client/components/KnowledgeList.tsx')
 const ideaSource = readFileSync('src/client/components/IdeaCardGrid.tsx', 'utf8')
 const tabBarSource = readFileSync('src/client/components/TabBar.tsx', 'utf8')
@@ -255,10 +256,32 @@ test('任务页：类型从多选下拉升为 Tab，且**其他下拉保留**', 
   assert.doesNotMatch(listSection, /toggleTab\(/, '视图不自己算页签选中')
 })
 
-test('任务页：类型 Tab 的条数由 countTasksByType 给出（排除类型维度自身）', () => {
-  assert.match(taskListHookSource, /countTasksByType\(buildTaskTree\(/, '条数走纯函数')
+test('任务页：列表与类型 Tab 共享同一份 memo 源树（源树只构建一次）', () => {
+  const code = stripComments(taskListHookSource)
+  assert.equal((code.match(/\bbuildTaskTree\(/g) ?? []).length, 1, 'useTaskListModel 只允许构建一次源树')
+  assert.match(code, /const sourceTree = useMemo\(\(\) => buildTaskTree\(source, undefined, taskSorter\), \[source, taskSorter\]\)/,
+    '源树由 memo 共享，依赖任务源与排序器')
+  assert.match(code, /filterTaskTree\(sourceTree, \(t\) => matchesTaskFilter\(t, filter\)\)/, '可见树基于共享源树过滤')
+  assert.match(code, /countTasksByType\(sourceTree, filter, typeDicts\.map\(\(d\) => d\.code\)\)/, '类型条数基于同一共享源树单次遍历')
   assert.match(taskListHookSource, /buildTabs\(typeDicts, \{ \.\.\.byType, all \}/, '拼装走共用 buildTabs')
   assert.doesNotMatch(indexSource, /countTasksByType/, '入口不再自己算类型条数（D17/P3-1）')
+})
+
+test('日期面板：逾期/未排期/已完成共享基础树，计划树保留独立的计划顺序', () => {
+  const code = stripComments(dayPanelModelSource)
+  assert.equal((code.match(/\bbuildTaskTree\(/g) ?? []).length, 2, '基础树与计划树各构建一次（三个同次序树不再各建一份）')
+  assert.match(code, /const baseTree = useMemo\(\(\) => buildTaskTree\(tasks\), \[tasks\]\)/, '基础树按任务集 memo 共享')
+  for (const tree of ['overdueTree', 'unscheduledTree', 'doneTree']) {
+    assert.match(
+      code,
+      new RegExp('const ' + tree + ' = useMemo\\(\\s*\\(\\) => filterTaskTree\\(baseTree,'),
+      tree + ' 必须复用共享基础树',
+    )
+  }
+  const planTree = code.match(/const planTree = useMemo\([\s\S]*?\[tasks, plannedIds, planOrder\][\s\S]*?\)/)
+  assert.ok(planTree !== null, '计划树保留独立 memo')
+  assert.match(planTree[0], /filterTaskTree\(buildTaskTree\(tasks, planOrder\), \(task\) => plannedIds\.has\(task\.id\)\)/,
+    '计划树仍按 planOrder 构建并过滤计划成员（顺序不随基础树退化）')
 })
 
 test('D17/P3-1：归档切换的副作用不许写进 setState 更新函数（重调更新函数会重复发请求）', () => {

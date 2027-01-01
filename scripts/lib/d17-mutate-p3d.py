@@ -2,12 +2,12 @@
 """D17 P3-4 反向验证：给刚迁移的任务数据域实现注入缺陷，确认判据会**真的变红**。
 
 规范 §8.5：未变异基线必须绿 → 恢复相同缺陷必红 → 还原再绿。
-缺陷分布在两个文件（入口 / 新 hook），所以每条变异自带目标路径（与 `d17-mutate-p3c.py` 同构）。
+每条变异限定到入口、任务数据 hook 或请求模块中的一处。
 
 本批的判据面同时落在 node 测试与 python 出口自检里，所以 `run_checks` 同时支持
 `node --test <file>.mjs` 与 `python <file>.py` 两类目标。
 
-为什么这八条：
+验证范围如下。
 - M-P3D-1 盯**本批最贵的红线**：`loadTaskDetail` 只加载、不许导航（2026-10-01 那个"改进度被
   弹回任务列表"的 BUG 就是它带上了 `setView('list')`）；
 - M-P3D-2 盯设计 §4.1 第 149 行"`refresh` 不能拆成多个独立重复请求"（拆掉待验收那一段）；
@@ -16,9 +16,9 @@
 - M-P3D-5 盯装配层原语 **不许收窄**（`Dispatch<SetStateAction<Task[]>>` → `(tasks: Task[]) => void`
   会丢并发更新，是**运行时**退化，typecheck 只报调用点、不报语义）；
 - M-P3D-6 反向验证本批**新加的反向判据**（入口 `openTaskById` 必须有 `setView('list')`）；
-- M-P3D-7 盯"两连写"（`selected` 与它的镜像 `selectedRef` 必须一起清，漏一半会让下次 refresh
-  去拉一条已不存在的详情）；
+- M-P3D-7 清空选择时不允许留下旧任务 ID。
 - M-P3D-8 盯设计 §4.2 第 166/167 行的反例：完成任务后刷新详情**不许**走会导航的 `openTaskById`。
+- M-P3D-9 与 M-P3D-10 捕获额外的异步刷新和重复读取详情。
 
 用法：python scripts/lib/d17-mutate-p3d.py
 """
@@ -33,6 +33,7 @@ sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="repla
 
 INDEX = "src/client/index.tsx"
 HOOK = "src/client/hooks/useTaskData.ts"
+REQUESTS = "src/client/taskRequests.ts"
 BACKUP = os.path.join(os.environ["TEMP"], "d17-p3d-mutate.bak")
 
 EXIT_CHECK = "scripts/lib/d17-p3d-exit-check.py"
@@ -42,15 +43,15 @@ MUTATIONS = [
     (
         "M-P3D-1 loadTaskDetail 带上导航（红线：加载不许 setView）",
         HOOK,
-        "  const loadTaskDetail = (taskId: string): void => {\n    selectedRef.current = taskId",
-        "  const loadTaskDetail = (taskId: string): void => {\n    setView('list')\n    selectedRef.current = taskId",
+        "  const loadTaskDetail = (taskId: string): void => {\n    requests.loadDetail(taskId)",
+        "  const loadTaskDetail = (taskId: string): void => {\n    setView('list')\n    requests.loadDetail(taskId)",
         [EXIT_CHECK],
     ),
     (
         "M-P3D-2 refresh 少拉一端点（设计 §4.1 第 149 行：不能拆散）",
-        HOOK,
-        "      api<PendingCompletionsResponse>('/api/workbench/tasks/pending-completions').then((res) => res.pending).catch(() => null),",
-        "      api<{ pending: null }>('/api/workbench/tasks').then((res) => res.pending).catch(() => null),",
+        REQUESTS,
+        "request<PendingCompletionsResponse>('/api/workbench/tasks/pending-completions')",
+        "request<PendingCompletionsResponse>('/api/workbench/tasks')",
         [EXIT_CHECK, PROGRESS_TEST],
     ),
     (
@@ -61,10 +62,10 @@ MUTATIONS = [
         [EXIT_CHECK],
     ),
     (
-        "M-P3D-4 hook 丢掉注入回调、退化回裸 setError（设计 §5：跨域靠注入）",
-        HOOK,
-        "]).then(([detail, ev, rv]) => setSelected({ ...detail, events: ev.events, reviews: rv.reviews })).catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))",
-        ".catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))",
+        "M-P3D-4 详情绕开注入的错误回调",
+        REQUESTS,
+        "callbacks.onError(messageOf(error))",
+        "setError(messageOf(error))",
         [EXIT_CHECK],
     ),
     (
@@ -82,18 +83,32 @@ MUTATIONS = [
         [EXIT_CHECK, PROGRESS_TEST],
     ),
     (
-        "M-P3D-7 clearSelectedTask 只清 state 不清镜像 ref（两连写漏一半）",
-        HOOK,
-        "  const clearSelectedTask = useCallback((): void => {\n    setSelected(null)\n    selectedRef.current = null\n  }, [])",
-        "  const clearSelectedTask = useCallback((): void => {\n    setSelected(null)\n  }, [])",
+        "M-P3D-7 清空详情时保留了过期的任务 ID",
+        REQUESTS,
+        "    selectedId = null\n",
+        "",
         [EXIT_CHECK],
     ),
     (
         "M-P3D-8 完成任务后走会导航的 openTaskById（设计 §4.2 第 166/167 行反例）",
         HOOK,
-        "    /** 同上：完成任务后只刷新详情，不把用户从当前页面弹走。 */\n    if (selectedRef.current === taskId) loadTaskDetail(taskId)",
-        "    /** 同上：完成任务后只刷新详情，不把用户从当前页面弹走。 */\n    if (selectedRef.current === taskId) openTaskById(taskId)",
+        "    await patchTask(taskId, { statusCode: 'done' })\n    onNotice(",
+        "    await patchTask(taskId, { statusCode: 'done' })\n    openTaskById(taskId)\n    onNotice(",
         [EXIT_CHECK, PROGRESS_TEST],
+    ),
+    (
+        "M-P3D-9 保留正常刷新并额外触发一次不等待的刷新",
+        HOOK,
+        "    await refresh()\n",
+        "    await refresh()\n    void refresh()\n",
+        [EXIT_CHECK],
+    ),
+    (
+        "M-P3D-10 刷新额外触发一次不等待的详情读取",
+        REQUESTS,
+        "      await loadBundle(selectedAtStart, versionAtStart, seq)",
+        "      void loadBundle(selectedAtStart, versionAtStart, seq)\n      await loadBundle(selectedAtStart, versionAtStart, seq)",
+        [EXIT_CHECK],
     ),
 ]
 

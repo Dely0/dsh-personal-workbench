@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../api.js'
 import { ALL, buildTabs, toggleTab, type TabItem } from '../components/TabBar.js'
 import {
-  EMPTY_TASK_FILTER, buildTaskTree, countTasksByType, createTaskSorter, filterTaskTree, matchesTaskFilter,
+  EMPTY_TASK_FILTER, buildTaskTree, countTasksByType, countTaskTreeBy, createTaskSorter, filterTaskTree, isTaskFilterEmpty, matchesTaskFilter,
   type TaskFilterState, type TaskSortDir, type TaskSortKey, type TaskTreeNode,
 } from '../taskFilterSort.js'
 import type { Dict, Task } from '../viewTypes.js'
@@ -54,10 +54,15 @@ export type UseTaskListModelResult = {
    */
   sourceEmpty: boolean
   visibleTree: TaskTreeNode<Task>[]
+  /** 筛选时保留祖先作为上下文，折叠与否不改变直接命中数。 */
+  contextIds: Set<string>
+  matchCount: number
+  canUndoClear: boolean
   typeTabs: TabItem[]
   actions: {
     patchFilter: (patch: Partial<TaskFilterState>) => void
     clearFilter: () => void
+    undoClear: () => void
     selectType: (code: string, multi: boolean) => void
     setSortKey: (key: TaskSortKey) => void
     toggleSortDir: () => void
@@ -75,6 +80,7 @@ export function useTaskListModel({ tasks, dictOf }: UseTaskListModelInput): UseT
   const [archivedTasks, setArchivedTasks] = useState<Task[]>([])
   const [archivedMode, setArchivedMode] = useState(false)
   const [filter, setFilter] = useState<TaskFilterState>(EMPTY_TASK_FILTER)
+  const [clearedFilter, setClearedFilter] = useState<TaskFilterState | null>(null)
   const [sortKey, setSortKey] = useState<TaskSortKey>('dueAt')
   const [sortDir, setSortDir] = useState<TaskSortDir>('asc')
   const [openFilter, setOpenFilter] = useState<TaskFilterField | null>(null)
@@ -87,25 +93,49 @@ export function useTaskListModel({ tasks, dictOf }: UseTaskListModelInput): UseT
 
   const priorityWeights = useMemo(() => new Map(dictOf('priority').map((d) => [d.code, Number(d.config.weight ?? 99)])), [dictOf])
   const taskSorter = useMemo(() => createTaskSorter(sortKey, sortDir, priorityWeights), [sortKey, sortDir, priorityWeights])
-  const visibleTree = useMemo(() => {
-    const source = archivedMode ? archivedTasks : tasks
-    return filterTaskTree(buildTaskTree(source, undefined, taskSorter), (t) => matchesTaskFilter(t, filter))
-  }, [archivedMode, archivedTasks, tasks, taskSorter, filter])
+  const source = archivedMode ? archivedTasks : tasks
+  /** 可见树与类型条数共用同一份源树：源树只按任务源和排序器构建一次，两个派生都只读它。 */
+  const sourceTree = useMemo(() => buildTaskTree(source, undefined, taskSorter), [source, taskSorter])
+  const visibleTree = useMemo(
+    () => filterTaskTree(sourceTree, (t) => matchesTaskFilter(t, filter)),
+    [sourceTree, filter],
+  )
+  const { contextIds, matchCount } = useMemo(() => {
+    const contextIds = new Set<string>()
+    const unfiltered = isTaskFilterEmpty(filter)
+    const matchCount = countTaskTreeBy(visibleTree, (task) => {
+      if (unfiltered || matchesTaskFilter(task, filter)) return true
+      contextIds.add(task.id)
+      return false
+    })
+    return { contextIds, matchCount }
+  }, [visibleTree, filter])
   /**
    * 任务页的类型 Tab：条数按"搜索 + 状态 + 优先级"算，**不含类型自身** ——
    * 每个 Tab 显示的是"切过去能看到几条"（与知识库的 Tab 徽标同一套口径，走同一个 buildTabs）。
    */
   const typeDicts = useMemo(() => dictOf('type'), [dictOf])
   const typeTabs = useMemo(() => {
-    const source = archivedMode ? archivedTasks : tasks
-    const { byType, all } = countTasksByType(buildTaskTree(source, undefined, taskSorter), filter, typeDicts.map((d) => d.code))
+    const { byType, all } = countTasksByType(sourceTree, filter, typeDicts.map((d) => d.code))
     return buildTabs(typeDicts, { ...byType, all }, { includeOther: false })
-  }, [archivedMode, archivedTasks, tasks, taskSorter, filter, typeDicts])
+  }, [sourceTree, filter, typeDicts])
 
   const patchFilter = useCallback((patch: Partial<TaskFilterState>): void => {
     setFilter((prev) => ({ ...prev, ...patch }))
   }, [])
-  const clearFilter = useCallback((): void => { setFilter(EMPTY_TASK_FILTER) }, [])
+  // 筛选通过不可变更新替换。只留上次清空前的四项条件，不回滚排序、树或归档状态。
+  const clearFilter = useCallback((): void => {
+    if (isTaskFilterEmpty(filter)) return
+    setClearedFilter(filter)
+    setFilter(EMPTY_TASK_FILTER)
+    setOpenFilter(null)
+  }, [filter])
+  const undoClear = useCallback((): void => {
+    if (clearedFilter === null) return
+    setFilter(clearedFilter)
+    setClearedFilter(null)
+    setOpenFilter(null)
+  }, [clearedFilter])
   /** 类型页签：`ALL` 是"全部"哨兵，落回空数组；其余走与知识库同一个 `toggleTab`。 */
   const selectType = useCallback((code: string, multi: boolean): void => {
     setFilter((prev) => {
@@ -146,9 +176,12 @@ export function useTaskListModel({ tasks, dictOf }: UseTaskListModelInput): UseT
     expanded,
     sourceEmpty: (archivedMode ? archivedTasks : tasks).length === 0,
     visibleTree,
+    contextIds,
+    matchCount,
+    canUndoClear: clearedFilter !== null,
     typeTabs,
     actions: {
-      patchFilter, clearFilter, selectType, setSortKey, toggleSortDir,
+      patchFilter, clearFilter, undoClear, selectType, setSortKey, toggleSortDir,
       setOpenFilter, toggleOpenFilter, toggleArchived, setArchivedMode, toggleExpanded, clearExpanded,
     },
   }

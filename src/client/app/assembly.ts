@@ -25,6 +25,8 @@ import type { useWorkbenchDrafts } from '../hooks/useWorkbenchDrafts.js'
 import type { useWorkbenchFeedback } from '../hooks/useWorkbenchFeedback.js'
 import type { useWorkbenchExperts } from '../hooks/useWorkbenchExperts.js'
 import type { useWorkbenchNavigation } from '../hooks/useWorkbenchNavigation.js'
+import type { useWorkbenchAppearance } from '../hooks/useWorkbenchAppearance.js'
+import type { useChartVisibility } from '../hooks/useChartVisibility.js'
 import type { useWorkbenchQuickIntake } from '../hooks/useWorkbenchQuickIntake.js'
 import type { useWorkbenchReminders } from '../hooks/useWorkbenchReminders.js'
 import type { useWorkbenchSettings } from '../hooks/useWorkbenchSettings.js'
@@ -34,6 +36,8 @@ import type { workspaceCandidates } from '../workspacePicker.js'
 export interface WorkbenchAssembly {
   /** 导航域（D17/P6-1）。 */
   nav: ReturnType<typeof useWorkbenchNavigation>
+  appearance: ReturnType<typeof useWorkbenchAppearance>
+  chartVisibility: ReturnType<typeof useChartVisibility>
   /** 任务数据域（D17/P3-4）。 */
   data: ReturnType<typeof useTaskData>
   /** 任务表单域（D17/P3-3）。 */

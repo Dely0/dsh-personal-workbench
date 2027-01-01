@@ -3,15 +3,14 @@
 
 本批把**任务数据域**搬出入口：
 - 5 项 state（`bootstrap` / `tasks` / `pendingCompletions` / `selected` / `taskKnowledge`）；
-- 最新值镜像 `selectedRef`；
+- 请求模块中的选中 ID 与请求序号，分别约束切换和刷新；
 - 只读派生 `dicts` / `dictOf` / `pendingMap` / `childrenIndex` / `childrenOf`；
 - 动作 `refresh` / `loadTaskKnowledge` / `loadTaskDetail` / `patchTask` / `completePlanTask` /
   `saveProgress` / `completeTaskFromProgress` / `deferPlanTask`；
 - 跨域反馈改成注入回调 `onError` / `onNotice`（设计 §5）。
 
 **刻意留在装配层**（设计 §4.1 第 148 行）：`openTask`（要 `resetDetailView()`）与
-`openTaskById`（首句 `setView('list')`）；两个请求本体 `restoreTask` / `createSubtask` 也留在入口
-（每个都跨两个以上的域）。
+`openTaskById`（首句 `setView('list')`）。创建、归档与恢复由任务数据域处理。
 
 核对：
 1. 入口里**不再自己 `useState` / `useRef` / `useMemo` / `useCallback` 创建**本域的任何东西；
@@ -19,8 +18,8 @@
 2. 每个 state / 派生 / 动作的**创建者恰好**是 `hooks/useTaskData.ts`（全客户端唯一所有者）；
 3. 设计 §4.1 的两条红线：`loadTaskDetail` 体内没有 `setView`；`openTaskById` **不在** hook 里，
    入口那份体内必须有 `setView('list')`；`saveProgress` / `completeTaskFromProgress` 只调
-   `loadTaskDetail`，不许调 `openTaskById`；
-4. `refresh` **整块**搬走且没有被拆成多次独立请求（第 149 行）——它体内恰好一次三端点 `Promise.all`；
+   `patchTask`，由它触发一次刷新，不许调 `openTaskById`；
+4. `refresh` 在请求模块内先读三端点，再按选择补一次详情、事件、复盘和知识；
 5. 跨域靠注入（设计 §5）：hook 里没有裸 `setError` / `setNotice` / `setView` / `resetDetailView`；
 6. 装配层原语 `setTasks` / `clearSelectedTask` / `currentTaskId` 的形状与调用点数量；
 7. 结构指纹：搬迁没有丢 render（列表/详情的 props 与两条探针锚点原文都在）。
@@ -48,6 +47,7 @@ def strip_comments(s):
 INDEX = load("src/client/index.tsx")
 HOOK = load("src/client/hooks/useTaskData.ts")
 HOOK_BARE = strip_comments(HOOK)
+REQUESTS = strip_comments(load("src/client/taskRequests.ts"))
 INDEX_BARE = strip_comments(INDEX)
 
 # ---------------------------------------------------------------- D17/P7-2：JSX 已分四段搬进 app/
@@ -131,7 +131,7 @@ for name in ["completeTaskFromProgress", "clearSelectedTask"]:
     check(re.search(r"\n    " + name + r",\n", INDEX) is None,
           f"入口不再解构 {name}（P7-3 清理：调用点已随 JSX 搬进 app/）")
 check(bare(INDEX, "loadTaskKnowledge") == 0,
-      "入口不解构 loadTaskKnowledge（它只在 hook 内部被 refresh / loadTaskDetail 用到）")
+      "入口不单独加载任务知识，详情与知识共同读取")
 
 print("2) 每个 state / 派生 / 动作的创建者恰好是 hooks/useTaskData.ts")
 # 有歧义的名字（别的域也有同名的 `selected` / `dicts` / `dictOf` / `refresh`）用**完整声明原文**定位。
@@ -143,7 +143,7 @@ DECLS = {
     "taskKnowledge": "const [taskKnowledge, setTaskKnowledge] = useState<KnowledgeEntry[]>([])",
     "dicts": "const dicts = useMemo(() => bootstrap?.dictionaries ?? [], [bootstrap])",
     "dictOf": "const dictOf = useCallback((kind: string) => dicts.filter((d) => d.kind === kind), [dicts])",
-    "refresh": "const refresh = useCallback(async () => {",
+    "refresh": "const refresh = useCallback((source?: 'poll'): Promise<void> => requests.refresh(source), [requests])",
 }
 for st in STATES:
     owners = sorted(p for p, s in CLIENT_SOURCES.items() if DECLS[st] in s)
@@ -157,8 +157,10 @@ for name in DERIVED + ACTIONS:
                         if re.search(r"const " + name + r" = (?:useMemo|useCallback|async|\()", s))
     check(owners == ["src/client/hooks/useTaskData.ts"],
           f"{name} 的创建点唯一在 useTaskData.ts（实际 {owners}）")
-check(sum(re.search(r"const selectedRef = useRef", s) is not None for s in CLIENT_SOURCES.values()) == 1,
-      "`selectedRef` 全客户端只有一份声明")
+check(not any("const selectedRef = useRef" in s for s in CLIENT_SOURCES.values())
+      and REQUESTS.count("let selectedId: string | null = null") == 1
+      and HOOK_BARE.count("createTaskDataRequests(api,") == 1,
+      "选中 ID 只由单个请求控制器持有，hook 不再保留镜像")
 
 print("3) 设计 §4.1 的红线：刷新详情不导航，导航只留装配层")
 detail = body_of(HOOK_BARE, "const loadTaskDetail = (taskId: string): void =>", "const patchTask = ")
@@ -175,48 +177,61 @@ for fn, nxt in [("const saveProgress = async", "const completeTaskFromProgress =
                 ("const completeTaskFromProgress = async", "const deferPlanTask = async")]:
     seg = body_of(HOOK_BARE, fn, nxt)
     label = fn.split("const ")[1].split(" =")[0]
-    check(seg is not None and "loadTaskDetail(taskId)" in seg and "openTaskById(" not in seg,
-          f"hook 的 {label} 用 loadTaskDetail 刷新、不调 openTaskById")
+    check(seg is not None and seg.count("await patchTask(taskId,") == 1
+          and not any(call in seg for call in ["loadTaskDetail(", "requests.loadDetail(", "refresh(", "openTaskById("]),
+          f"{label} 只经 patchTask 刷新一次，不切视图")
+patch = body_of(HOOK_BARE, "const patchTask = ", "const completePlanTask = ")
+check(patch is not None and patch.count("await refresh()") == 1
+      and len(re.findall(r"\brefresh\s*\(", patch)) == 1, "patchTask 只发起一次刷新并等待返回")
 
-print("4) refresh 整块搬走，且没被拆成多次独立请求（设计 §4.1 第 149 行）")
-refresh = body_of(HOOK_BARE, "const refresh = useCallback(async () => {", "\n  }, [])")
-check(refresh is not None, "hook 里有 refresh")
-if refresh is not None:
-    check(len(re.findall(r"Promise\.all\(", refresh)) == 2,
-          "refresh 体内恰好两处 Promise.all（先三端点快照，再按选中 id 补详情）")
-    for route in ["'/api/workbench/bootstrap'", "'/api/workbench/tasks'",
-                  "'/api/workbench/tasks/pending-completions'", "/events`", "/reviews`"]:
-        check(route in refresh, f"refresh 体内含 {route}")
-check(len(re.findall(r"pending-completions", HOOK_BARE)) == 1,
-      "待验收端点全客户端（hook 内）只出现一次（不做 N+1）")
-check("setBootstrap(boot); setTasks(list.tasks); setPendingCompletions(pending)" in HOOK_BARE,
-      "refresh 里三份快照仍是同一批写入")
+print("4) 三端点快照和详情的读取各自只实现一次")
+refresh = body_of(REQUESTS, "const refresh = async", "\n  return {")
+bundle = body_of(REQUESTS, "const loadBundle = async", "const loadDetail = ")
+check(refresh is not None and bundle is not None, "可定位刷新与详情读取函数")
+if refresh is not None and bundle is not None:
+    check(refresh.count("Promise.all(") == bundle.count("Promise.all(") == 1
+          and refresh.count("await loadBundle(") == 1
+          and len(re.findall(r"\bloadBundle\s*\(", refresh)) == 1, "每次刷新读取一份快照，选中项最多补一次详情")
+    for route in ["'/api/workbench/bootstrap'", "'/api/workbench/tasks'", "'/api/workbench/tasks/pending-completions'"]:
+        check(refresh.count(route) == 1, f"快照各读取一次 {route}")
+    for part in ["request<TaskDetail>", "/events", "/reviews", "knowledgePath(taskId)"]:
+        check(bundle.count(part) == 1, f"详情各读取一次 {part}")
+    check("if (!active()) return" in bundle and "seq !== refreshSeq" in refresh, "丢弃过期详情与过期快照")
+check(sum(s.count("/api/workbench/tasks/pending-completions") for s in CLIENT_SOURCES.values()) == 1,
+      "客户端只有一处待验收批量读取")
+check("setBootstrap(nextBootstrap); setTasks(nextTasks); setPendingCompletions(nextPending)" in HOOK_BARE,
+      "三份快照仍由同一个回调写入")
 
 print("5) 跨域靠注入（设计 §5），hook 不直接碰反馈域 / 导航域")
 for leaked in ["setError", "setNotice", "setView", "resetDetailView", "setDetailTab"]:
-    hits = len(re.findall(r"(?<![\w.])" + leaked + r"\b", HOOK_BARE))
+    hits = len(re.findall(r"(?<![\w.])" + leaked + r"\b", HOOK_BARE + REQUESTS))
     check(hits == 0, f"hook 里不出现裸 {leaked}（命中 {hits}）")
 check("onError: (message: string) => void" in HOOK and "onNotice: (message: string) => void" in HOOK,
       "入参类型声明了 onError / onNotice")
-check("onError(e instanceof Error ? e.message : String(e))" in HOOK_BARE,
-      "loadTaskDetail 的 catch 走注入的 onError")
-check(len(re.findall(r"onNotice\(", HOOK_BARE)) == 6,
-      "六处反馈走注入的 onNotice（完成任务 / 推迟 / 归档成功 / 归档 not found 自愈 / 恢复 / 子任务创建）")
+check(bundle is not None and "callbacks.onError(messageOf(error))" in bundle,
+      "详情失败通过注入回调报告")
+check(len(re.findall(r"onNotice\(['`]", HOOK_BARE + REQUESTS)) == 6,
+      "六处业务反馈走注入的 onNotice")
 
 print("6) 装配层原语：setTasks / clearSelectedTask / currentTaskId")
 check("setTasks: Dispatch<SetStateAction<Task[]>>" in HOOK,
       "setTasks 保留 Dispatch<SetStateAction<Task[]>> 原形（不收窄成快照，否则丢掉并发更新）")
-check("setTasks((list) => list.filter((t) => t.id !== id))" in HOOK_BARE
-      and "setTasks((list) => list.filter((t) => t.id !== id))" not in INDEX_BARE,
-      "归档成功前的本地移除已归任务域（D17/P7-1 整条用例搬走；探针 I5 的同类锚点跟着 owner 走）")
+check("setTasks((list) => list.filter((task) => task.id !== taskId))" in HOOK_BARE
+      and "restoreTaskToList(list, task, index)" in HOOK_BARE and "setTasks((list) => list.filter" not in INDEX_BARE,
+      "归档乐观移除与失败回滚都归任务域")
+check("const original = tasks[index] ?? selected.task" in HOOK_BARE
+      and "commands.archiveTask(original, index)" in HOOK_BARE
+      and "snapshot === deps.tasks.snapshotVersion()" in REQUESTS,
+      "归档失败只在快照未换时恢复原列表行")
 check(len(re.findall(r"setTasks\(\(prev\) => prev\.map\(", INDEX_BARE)) == 1,
       "编辑保存的乐观更新仍在入口（逐字原文，探针 I5 锚点）")
-check(len(re.findall(r"clearSelectedTask\(\)", INDEX_BARE)) == 0
-      and len(re.findall(r"clearSelectedTask\(\)", HOOK_BARE)) == 2,
-      "两处 clearSelectedTask()（成功分支 + not found 自愈分支）随归档用例进 hook（D17/P7-1）")
-clear = body_of(HOOK_BARE, "const clearSelectedTask = useCallback", "const currentTaskId = useCallback")
-check(clear is not None and "setSelected(null)" in clear and "selectedRef.current = null" in clear,
-      "clearSelectedTask 体内 `selected` 与 `selectedRef` 一起清")
+check("clearSelectedTask()" not in INDEX_BARE
+      and REQUESTS.count("if (deps.selection.isCurrent(task.id, started.version)) deps.selection.clear()") == 2,
+      "归档成功与 not found 都只能清掉原选择")
+clear = body_of(REQUESTS, "const clearTaskSelection = ", "const refresh = ")
+check(clear is not None and "selectedId = null" in clear and "callbacks.onDetail(null)" in clear
+      and "callbacks.onKnowledge([])" in clear and "selectionVersion" in clear,
+      "清空选择时，ID、详情和知识一起清，旧请求也失效")
 # ⚠️ 判据跟着 owner 走（P5-2 口径修正）：原本这里断言入口有**三处** `currentTaskId()`
 #（提醒 ack / 添加提醒 / 关联会话）。D17/P5-2 把提醒域整域搬进
 # src/client/hooks/useWorkbenchReminders.ts 之后，`ackReminder` / `addTaskReminder`
@@ -248,7 +263,7 @@ check("onRestoreTask={restoreTask}" in UI_BODY and "onCreateSubtask={createSubta
       "仍把这两个动作交给视图（props 原文未变；P7-2 起在 app/WorkbenchBody.tsx）")
 check("/restore" in HOOK_BARE and "/restore" not in INDEX_BARE,
       "POST /restore 的 owner 是 useTaskData.ts（P7-1 归域），入口体内已无 api(")
-check("/subtasks" not in HOOK_BARE and "/subtasks" not in INDEX_BARE,
+check("/subtasks" not in HOOK_BARE + REQUESTS + INDEX_BARE,
       "`/subtasks` 这个旧路由两边都没有（子任务走 POST /tasks + parentId）")
 check("为什么必须与" in HOOK and "2026-10-01" in HOOK,
       "2026-10-01 的 BUG 约定注释随 loadTaskDetail 逐字搬进了 hook")

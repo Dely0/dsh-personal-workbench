@@ -7,6 +7,7 @@
  * 不显示任何徽标（不推测）。
  */
 import type { TaskTreeNode } from '../taskFilterSort.js'
+import { useI18n } from '../i18n.js'
 import { fmtTime } from '../format.js'
 import { taskProgressView } from '../taskProgressView.js'
 import type { Dict, Task } from '../viewTypes.js'
@@ -58,14 +59,19 @@ export function TaskTreeRows({ roots, depth, expanded, toggle, dicts, onOpen, se
   /** 正在排入的任务 id（禁用重复点击）。 */
   schedulingTaskId?: string | null
 }): JSX.Element {
+  const { t } = useI18n()
   return (
     <>
       {roots.map((node) => (
         <div key={node.task.id}>
           <div className={`wb-row ${selectedId === node.task.id ? 'selected' : ''} ${contextIds?.has(node.task.id) ? 'wb-row-context' : ''}`} style={{ paddingLeft: 8 + depth * 16 }} onClick={() => onOpen(node.task)}>
-            <button type="button" className="wb-btn" style={{ padding: '2px 6px', border: 'none', flex: 'none' }} onClick={(e) => { e.stopPropagation(); toggle(node.task.id) }}>
-              {node.children.length > 0 ? (expanded.has(node.task.id) ? '▼' : '▶') : '·'}
-            </button>
+            {node.children.length > 0 ? (
+              <button type="button" className="wb-btn wb-tree-toggle" aria-expanded={expanded.has(node.task.id)}
+                aria-label={`${t(expanded.has(node.task.id) ? '收起子任务' : '展开子任务')} · ${node.task.title}`}
+                onClick={(e) => { e.stopPropagation(); toggle(node.task.id) }}>
+                {expanded.has(node.task.id) ? '▼' : '▶'}
+              </button>
+            ) : <span className="wb-leaf" aria-hidden="true">·</span>}
             <TaskRow
               task={node.task}
               dicts={dicts}
@@ -132,7 +138,9 @@ export function TaskRow({ task, dicts, onOpen, selected, bare = false, pending =
           * 套件/脚本全部找不到行（`progress` 套件 10 条断言级联失败，看着像"进度 UI 没了"，
           * 实际是定位点被徽标污染）。给标题一个稳定节点，比让每个消费者各自去猜文本构成可靠。
           */}
-        <span className="wb-row-title-text">{task.title}</span>
+        <button type="button" className="wb-task-link" onClick={event => { event.stopPropagation(); onOpen(task) }}>
+          <span className="wb-row-title-text">{task.title}</span>
+        </button>
         {sourceLabel !== null && sourceLabel !== '' && (
           <span className="wb-src" data-task-source={sourceLabel} title={`为什么在这一天：${sourceLabel}`}>{sourceLabel}</span>
         )}
@@ -175,7 +183,7 @@ export function TaskRow({ task, dicts, onOpen, selected, bare = false, pending =
       onClick={(event) => { event.stopPropagation(); onSchedule() }}
     >{scheduling ? '排入中…' : '排入今日'}</button>
   ) : null
-  if (bare) return <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 8 }}>{content}{scheduleAction}</div>
+  if (bare) return <div className="wb-row-content" style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 8 }}>{content}{scheduleAction}</div>
   const closed = task.statusCode === 'done' || task.statusCode === 'cancelled'
   return (
     <div className={`wb-row ${selected === true ? 'selected' : ''} ${closed ? 'done' : ''}`} style={{ flex: 1, minWidth: 0 }} onClick={() => onOpen(task)}>
@@ -194,27 +202,25 @@ export function MultiSelectDropdown({ label, options, selected, open, onToggle, 
   onChange: (codes: string[]) => void
   alignRight?: boolean
 }): JSX.Element {
+  const { t } = useI18n()
+  const selectionLabel = selected.length === 0 ? t('全部') : t('已选 {n}', { n: selected.length })
   const toggleCode = (code: string): void => {
     onChange(selected.includes(code) ? selected.filter((c) => c !== code) : [...selected, code])
   }
   return (
-    <div style={{ position: 'relative' }}>
-      <button type="button" className="wb-btn" onClick={onToggle} style={{ position: 'relative', zIndex: 25, flex: '0 0 auto', minWidth: 118, maxWidth: 180, overflow: 'hidden' }}>
+    <div className="wb-filter-dropdown">
+      <button type="button" className="wb-btn wb-filter-trigger" onClick={onToggle}>
         <span style={{ whiteSpace: 'nowrap' }}>{label}</span>
-        {selected.length === 0 ? (
-          <span style={{ color: 'var(--dsw-alias-label-secondary)', whiteSpace: 'nowrap' }}>全部</span>
-        ) : (
-          <span style={{ color: 'var(--dsw-alias-label-secondary)', whiteSpace: 'nowrap' }}>已选 {selected.length} 项</span>
-        )}
+        <span className="wb-filter-secondary">{selectionLabel}</span>
         <span style={{ flex: 'none' }}>{open ? '▲' : '▼'}</span>
       </button>
       {open && (
         <>
-          <div style={{ position: 'fixed', inset: 0, zIndex: 20 }} onClick={onClose} />
-          <div style={{ position: 'absolute', top: 'calc(100% + 4px)', left: alignRight ? undefined : 0, right: alignRight ? 0 : undefined, zIndex: 30, minWidth: 240, maxHeight: 320, overflowY: 'auto', background: 'var(--dsw-alias-bg-layer-2, #1c1c1f)', border: '1px solid var(--dsw-alias-border-l1, rgba(255,255,255,.22))', borderRadius: 10, padding: 6, boxShadow: '0 12px 32px rgba(0,0,0,.45)' }}>
+          <div className="wb-filter-overlay" onClick={onClose} />
+          <div className="wb-filter-menu" style={{ left: alignRight ? 'auto' : 0, right: alignRight ? 0 : 'auto' }}>
             {selected.length > 0 && (
-              <div style={{ padding: '6px 8px 8px', borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(255,255,255,.12))', marginBottom: 6 }}>
-                <div style={{ fontSize: 11, color: 'var(--dsw-alias-label-secondary)', marginBottom: 4 }}>已选（{selected.length}）</div>
+              <div className="wb-filter-selected">
+                <div className="wb-filter-secondary wb-filter-selected-label">{selectionLabel}</div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                   {selected.map((code) => <Badge key={code} dict={options} code={code} />)}
                 </div>
@@ -224,13 +230,13 @@ export function MultiSelectDropdown({ label, options, selected, open, onToggle, 
               const color = String(d.config.color ?? '#8a9aa8')
               const checked = selected.includes(d.code)
               return (
-                <label key={d.code} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 8, cursor: 'pointer', border: `1px solid ${checked ? color : 'transparent'}`, background: checked ? `color-mix(in srgb, ${color} 12%, transparent)` : 'transparent' }}>
+                <label key={d.code} className="wb-filter-option" style={{ border: `1px solid ${checked ? color : 'transparent'}`, background: checked ? `color-mix(in srgb, ${color} 12%, transparent)` : 'transparent' }}>
                   <input type="checkbox" checked={checked} onChange={() => toggleCode(d.code)} />
                   <span style={{ color, fontWeight: 600, fontSize: 12.5 }}>{d.name}</span>
                 </label>
               )
             })}
-            {options.length === 0 && <div style={{ padding: '6px 8px', color: 'var(--dsw-alias-label-secondary)', fontSize: 12 }}>无选项</div>}
+            {options.length === 0 && <div className="wb-filter-empty">{t('无选项')}</div>}
           </div>
         </>
       )}

@@ -24,6 +24,7 @@ import { useI18n } from '../i18n.js'
 export interface KnowledgeDetailPaneProps {
   /** 知识域模型（草稿、编辑态与 `startEdit` / `closeDraft` / `openKnowledgeFile` 都在里面）。 */
   model: UseKnowledgeResult
+  entry?: UseKnowledgeResult['selected']
   /** 全部任务（"关联任务"显示标题用；判定不在这里）。 */
   tasks: Task[]
   dictOf: KnowledgeDictFn
@@ -36,7 +37,8 @@ export interface KnowledgeDetailPaneProps {
 export function KnowledgeDetailPane(props: KnowledgeDetailPaneProps): JSX.Element {
   const { t } = useI18n()
   const { model, tasks, dictOf, setError, setNotice, openTaskById } = props
-  const { draft, selected } = model
+  const { draft } = model
+  const selected = props.entry === undefined ? model.selected : props.entry
 
   if (draft !== null) {
     return (

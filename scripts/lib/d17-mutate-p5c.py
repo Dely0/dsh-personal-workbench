@@ -48,11 +48,13 @@ P5B_EXIT_CHECK = "scripts/lib/d17-p5b-exit-check.py"
 
 ACTIONS_END = "  const { pendingDraft, allPendingDrafts } = draftsApi\n"
 STATES_END = "  } = data.actions\n"
-ALIAS_BLOCK = "  const { refresh, onError: setError, onNotice: setNotice } = input\n"
+ALIAS_BLOCK = "  const { refresh, onError: setError, onNotice: setNotice, onExpertInstalled } = input\n"
 GUARD = "    if (isAlive()) {\n"
 TICK_HEAD = "  const tickDrafts = useCallback(async (isAlive: () => boolean): Promise<void> => {"
-TICK_ORDER = "        await tickDrafts(() => alive)\n        await tickReminders(() => alive)\n"
-REFRESH_TIMER = "    const refreshTimer = setInterval(() => { void refresh().catch(() => undefined) }, 15000)\n"
+TICK_ORDER = "          await tickDrafts(() => alive)\n          await tickReminders(() => alive)\n"
+REFRESH_TIMER = ("    const refreshTimer = setInterval(() => {\n"
+                 "      void refreshGate.current(() => refresh('poll').catch(() => undefined))\n"
+                 "    }, 15000)\n")
 TICK_TIMER = "setInterval(() => void tick(), 5000)"
 PENDING_ATTR_SET = "    if (pendingDraft !== null) document.documentElement.setAttribute(PENDING_ATTR, '')\n"
 POLL_TICK_REMINDERS = "    tickReminders: remindersApi.actions.tickDue,\n"
@@ -71,7 +73,7 @@ MUTATIONS = [
         "M-P5c-2 草稿域 hook 丢掉注入别名、退化回裸 setError（设计 §5）",
         DRAFTS_HOOK,
         ALIAS_BLOCK,
-        "  const { refresh, onNotice: setNotice } = input\n"
+        "  const { refresh, onNotice: setNotice, onExpertInstalled } = input\n"
         "  const setError = (m: string | null): void => { void m }\n",
         [EXIT_CHECK],
     ),

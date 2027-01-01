@@ -343,6 +343,8 @@ export interface BuildInput<T extends PresentableItem> {
   tabOf: (item: T) => string
   /** 所有 tab code（用于 tabCounts 的键，保证没有命中的 tab 也有 0）。 */
   tabCodes: readonly string[]
+  /** 同维度可多选时从搜索结果提供标签，避免第一次选择就隐藏其他候选。 */
+  includeOtherTags?: boolean
 }
 
 /** 搜索 + 筛选 + 排序 + 分组 + 分页的**唯一**实现。 */
@@ -387,7 +389,7 @@ export function buildListPage<T extends PresentableItem>(input: BuildInput<T>): 
     page: sliced.page,
     rangeStart: sliced.rangeStart,
     rangeEnd: sliced.rangeEnd,
-    tagCounts: collectTags(tagFiltered),
+    tagCounts: collectTags(input.includeOtherTags ? searched : tagFiltered),
     tabCounts,
   }
 }

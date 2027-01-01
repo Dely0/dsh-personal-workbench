@@ -13,7 +13,7 @@ import { basename } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   ensureRecurringInstances, getDailyPlan, getDictionary, getTask, listTasks, localDateString,
-  type ReportPeriodCode, type TaskInput,
+  type DailyPlanRow, type ReportPeriodCode, type TaskInput,
 } from '../../db/repo.js'
 
 export { isLoopbackRequest, readJsonBody, writeJson } from '../http.js'
@@ -130,6 +130,43 @@ export function todayRange(now: Date): { start: string; end: string } {
 
 export const PERIOD_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
+/** 计划状态投影的单批任务 ID 上限（避免一次 IN 参数过多，同时保持空计划零查询）。 */
+export const PLAN_TASK_STATUS_CHUNK_SIZE = 500
+
+/**
+ * 计划的 HTTP 只读投影。bootstrap 与计划路由共用同一批任务状态和优先级，
+ * 不依赖客户端是否已打开归档清单，也不把当前任务属性写入历史投入快照。
+ * 仅自身归档覆盖状态码，空计划或不可解析的计划不查询任务。
+ */
+export function publicDailyPlan(db: DatabaseSync, plan: DailyPlanRow | undefined) {
+  if (plan === undefined) return null
+  const ids = Array.from(new Set(plan.items.map((item) => item.taskId)))
+  const byId = new Map<string, { taskStatusCode: string; taskPriorityCode: string; title: string }>()
+  for (let offset = 0; offset < ids.length; offset += PLAN_TASK_STATUS_CHUNK_SIZE) {
+    const chunk = ids.slice(offset, offset + PLAN_TASK_STATUS_CHUNK_SIZE)
+    const placeholders = chunk.map(() => '?').join(', ')
+    const rows = db.prepare(`SELECT id, status_code, archived, priority_code, title FROM tasks WHERE id IN (${placeholders})`).all(...chunk) as unknown as Array<{
+      id: string
+      status_code: string
+      archived: number
+      priority_code: string
+      title: string
+    }>
+    for (const row of rows) {
+      byId.set(row.id, { taskStatusCode: row.archived === 1 ? 'archived' : row.status_code, taskPriorityCode: row.priority_code, title: row.title })
+    }
+  }
+  return {
+    ...plan,
+    items: plan.items.map((item) => {
+      const task = byId.get(item.taskId)
+      // 旧快照没有标题时才补当前任务名，避免归档清单加载前后显示不同。
+      if (!task) return { ...item, taskStatusCode: 'missing' }
+      return { ...item, ...task, title: item.title || task.title }
+    }),
+  }
+}
+
 export function periodRange(periodCode: ReportPeriodCode, periodStart: string): { start: string; end: string } | undefined {
   if (!PERIOD_DATE_RE.test(periodStart)) return undefined
   const [y, m, d] = periodStart.split('-').map(Number)
@@ -158,10 +195,12 @@ export function reportContext(db: DatabaseSync, periodCode: ReportPeriodCode, pe
     note: string | null
     at: string
   }>
+  // 已加载的全量任务列表就是标题的唯一来源：不要逐条事件再 getTask（含祖先继承查询）。
+  const taskTitleById = new Map(tasks.map((task) => [task.id, task.title]))
   const events = eventRows.map((row) => ({
     id: row.id,
     taskId: row.task_id,
-    taskTitle: getTask(db, row.task_id)?.title ?? '(任务已删除)',
+    taskTitle: taskTitleById.get(row.task_id) ?? '(任务已删除)',
     eventCode: row.event_code,
     actor: row.actor,
     note: row.note,

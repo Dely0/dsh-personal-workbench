@@ -58,6 +58,7 @@ test('AX-H02: 对齐类型源**不许**收窄 peer 区间（老宿主仍要声�
   for (const [name, rangeExpect] of [
     ['@deepseek-ai/dsh-commands', '0.1.5-rc.1'],
     ['@deepseek-ai/dsh-host-webserver', '0.1.0-rc.6'],
+    ['@deepseek-ai/dsh-scope', '0.1.0-rc.1'],
     ['@deepseek-ai/dsh-system-prompt', '0.1.0-rc.6'],
     ['@deepseek-ai/dsh-tools', '0.1.0-rc.6'],
   ]) {
@@ -65,6 +66,6 @@ test('AX-H02: 对齐类型源**不许**收窄 peer 区间（老宿主仍要声�
     assert.ok(range.includes(rangeExpect), `${name} 的 peer 区间必须仍含老线 ${rangeExpect}，当前：${range}`)
     assert.ok(range.includes('0.2.0-rc.1'), `${name} 的 peer 区间必须含新线 0.2.0-rc.1，当前：${range}`)
     assert.ok(range.includes('0.3.0-rc.2'), `${name} 的 peer 区间必须含 0.3.0-rc.2，当前：${range}`)
-    assert.ok(range.includes('0.4.0-rc.2'), `${name} 的 peer 区间必须含 0.4.0-rc.2，当前：${range}`)
+    assert.ok(range.includes('0.4.0-rc.0'), `${name} 的 peer 区间必须含 0.4.0-rc.0，当前：${range}`)
   }
 })

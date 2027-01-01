@@ -248,8 +248,8 @@ for name in ["setError", "setNotice", "setView", "resetDetailView", "setDetailTa
 check("onError: (message: string) => void" in HOOK and "onNotice: (message: string) => void" in HOOK,
       "入参类型里有 onError / onNotice 注入回调")
 check("onError(e instanceof Error ? e.message : String(e))" in HOOK, "catch 里统一走注入的 onError")
-check("onNotice(res.added ? `已排入今日计划" in HOOK,
-      "「已排入今日计划」的提示在日期域内发出（写入口与提示同一处）")
+check(HOOK_BARE.count("onNotice(`已排入今日计划") == 2 and "if (!res.added || addedIds.length === 0)" in HOOK_BARE,
+      "日期域分别提示单项及多个子任务排入，保留未新增分支")
 
 print("6) 两块视图已提组件，且视图层不发 HTTP")
 check("export function TodayPane(" in TODAY_PANE and "export type TodayPaneProps" in TODAY_PANE,

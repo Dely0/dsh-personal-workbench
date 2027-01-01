@@ -16,6 +16,7 @@ import { useI18n } from '../i18n.js'
 import type { KnowledgeDictFn, UseKnowledgeResult } from '../hooks/useKnowledge.js'
 
 export interface KnowledgeListViewProps {
+  focus?: boolean
   /** 知识域模型（`useKnowledge` 的唯一返回值）。 */
   model: UseKnowledgeResult
   /** 按 kind 取字典（工具栏的 Tab 文案用）。 */
@@ -24,14 +25,17 @@ export interface KnowledgeListViewProps {
   busy: boolean
 }
 
-export function KnowledgeListView({ model, dictOf, busy }: KnowledgeListViewProps): JSX.Element {
+export function KnowledgeListView({ model, dictOf, busy, focus = false }: KnowledgeListViewProps): JSX.Element {
   const { t } = useI18n()
   const { entries, filters, page, selected, filePicker, dicts } = model
+  const current = focus ? model.reading : selected
   return (
-    <>
+    <div className={focus ? 'wb-library' : undefined}>
+      {focus && <h1>{t('知识库')}</h1>}
       {/* 本地文档三件套已收进弹窗（LocalDocModal）；工具栏只留一个按钮，和「新建」「清空筛选」同一行右对齐 */}
       <KnowledgeToolbar
-        filters={filters}
+        filters={focus ? { ...filters, kinds: [model.currentKind] } : filters}
+        singleKind={focus}
         tabs={kindTabs(dicts, page.tabCounts, { all: t('全部'), other: t('其他') })}
         tagCounts={page.tagCounts}
         total={page.total}
@@ -51,10 +55,11 @@ export function KnowledgeListView({ model, dictOf, busy }: KnowledgeListViewProp
         </div>
       ) : (
         <>
+          {focus && <h2>{t('知识条目')} <span>{page.total}</span></h2>}
           <KnowledgeList
             page={page}
             dicts={dicts}
-            selectedId={selected?.id}
+            selectedId={current?.id}
             // 拆前是 `entries.find(e => e.id === item.id)` 再 setSelectedKnowledge —— 同一个结果。
             onOpen={(item) => model.openEntryById(item.id)}
             t={t}
@@ -90,6 +95,6 @@ export function KnowledgeListView({ model, dictOf, busy }: KnowledgeListViewProp
         onPickAndSummarize={filePicker.pickAndSummarize}
         onSummarize={() => void filePicker.summarize()}
       />
-    </>
+    </div>
   )
 }

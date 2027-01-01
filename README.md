@@ -16,6 +16,7 @@
 
 ## 亮点
 
+- **五页双版布局**　从顶栏选择「新版」或「经典版」，今日、日历、任务、知识库和点子共用六款配色，布局与选色保存在本机。
 - 📅 **日历（周/月）+ 树状任务列表**；「今日」「日历」「任务」三视图，筛选排序可组合、保留父子层级
 - ✨ **智能录入** → 填写标题与需求，通过 AI 对话完善任务，可选同时拆成子任务
 - 📎 **AI 会话附件** → 录入、执行、协助、拆解等入口支持图片、PDF、DOCX、Markdown、文本、CSV 和 Excel（XLSX/XLS），可选择、拖入或粘贴
@@ -31,7 +32,7 @@
 
 ## 安装
 
-前置：**DSH ≥ `0.1.5-rc.1`**（Web 版）、Node `^22.19.0` 或 `>=24.0.0`、pnpm `>=11.7.0 <12`。
+Web 版需要[兼容范围内的 DSH](#兼容性)（含全部 `0.4.x-rc.x`）、Node `^22.19.0` 或 `>=24.0.0`、pnpm `>=11.7.0 <12`。
 
 ```sh
 dsh plugin --profile web add @dely0/dsh-personal-workbench
@@ -60,11 +61,13 @@ dsh plugin --profile web add file:/path/to/dsh-personal-workbench-<version>.tgz
 
 | 项 | 要求 | 拿不到时 |
 |---|---|---|
-| **面板本体**（官方槽位 + `layout.selectPanel`） | 最低能力版本为 DSH `0.1.5-rc.1`；peer 范围包括 `^0.1.5-rc.1`、`^0.2.0-rc.1`、`^0.3.0-rc.2` 与 `^0.4.0-rc.2` | **面板整块不启动**并打一条可读日志 |
+| **面板本体**（官方槽位 + `layout.selectPanel`） | 最低能力版本为 DSH `0.1.5-rc.1`。宿主范围为 `^0.1.5-rc.1`、`^0.2.0-rc.1`、`^0.3.0-rc.2` 与 `^0.4.0-rc.0` | **面板整块不启动**并打一条可读日志 |
 | 服务端能力：任务/日历/知识库/点子、提醒、日报周报、`workbench_*` 工具 | `0.1.0-rc.6+` | — |
 | 会话绑定 `sessions.retain()` | `0.1.7-rc.2+` | 旧宿主自动回落 `sessions.binding()` |
 | Skill 选择器 | 宿主 `skills` 注册表 | 选择器隐藏 |
 | 微信提醒 | 可选插件 `@xmanrui/dsh-im` | 静默降级为页内提醒 + 系统通知 |
+
+DSH 的插件预检会计入预发布版本。从 `0.4.0-rc.0` 起，声明覆盖全部 `0.4.x-rc.x` 和 0.4 系列正式版，不含 0.5 系列。开发类型包固定在 `0.4.0-rc.2`，将来若宿主 API 发生变化仍需复测。
 
 **最低支持版本是 `0.1.5-rc.1`，这是硬边界。** 为什么低于它选择"明确不启动"而不是降级、
 以及 0.2.0 引入的插件兼容性预检（peer 区间为什么写成并列区间）：
@@ -97,6 +100,7 @@ pnpm build && pnpm dev:install   # 装盘到本机 profile（装完重启 dsh we
 
 | 版本 | 要点 |
 |---|---|
+| **2.0.0** | 五页新版布局、六款配色、任务与计划读取优化，声明支持 DSH `0.4.x-rc.x`。详见[发布说明](docs/releases/v2.0.0.md) |
 | **1.19.0** | 适配 DSH `0.4.0-rc.2`，侧栏显示名称统一为“个人工作台”。详见[发布说明](docs/releases/v1.19.0.md) |
 | **1.18.0** | 智能录入与 AI 弹窗改版，扩展 Markdown、文本和 Excel 附件，支持思考强度选择，修复 DSH 安装策略兼容。详见[发布说明](docs/releases/v1.18.0.md) |
 | **1.17.3** | 修复 React 19 宿主下的客户端启动异常（[#23](https://github.com/Dely0/dsh-personal-workbench/issues/23)），支持 DSH `0.3.0-rc.2`（[#24](https://github.com/Dely0/dsh-personal-workbench/issues/24)）。详见[发布说明](docs/releases/v1.17.3.md) |
@@ -192,7 +196,7 @@ turn DSH into a calendar + hierarchical task list + AI assistant workbench. All 
 
 ## Install
 
-Requires **DSH ≥ `0.1.5-rc.1`** (web), Node `^22.19.0` or `>=24.0.0`, pnpm `>=11.7.0 <12`.
+The web version requires a [supported DSH release](#compatibility), Node `^22.19.0` or `>=24.0.0`, and pnpm `>=11.7.0 <12`.
 
 ```sh
 dsh plugin --profile web add @dely0/dsh-personal-workbench
@@ -203,9 +207,11 @@ dsh plugin --profile web add @dely0/dsh-personal-workbench
 
 ## Compatibility
 
+DSH includes prereleases in its plugin checks. The declared range covers every `0.4.x-rc.x` and stable 0.4 release. It excludes 0.5 and later. The build uses DSH `0.4.0-rc.2` types.
+
 | | Requirement | If missing |
 |---|---|---|
-| **Panel** (official slots + `layout.selectPanel`) | **DSH `0.1.5-rc.1+`** | Panel **refuses to start** and logs a readable reason (deliberately not degraded) |
+| **Panel** (official slots + `layout.selectPanel`) | DSH `^0.1.5-rc.1`, `^0.2.0-rc.1`, `^0.3.0-rc.2` or `^0.4.0-rc.0` | The panel logs the missing requirement and stops. |
 | Server-side features (tasks, reminders, reports, `workbench_*` tools) | `0.1.0-rc.6+` | — |
 | Session binding via `sessions.retain()` | `0.1.7-rc.2+` | Falls back to `sessions.binding()` on older hosts |
 | WeChat reminders | optional `@xmanrui/dsh-im` | Falls back to in-panel + system notifications |

@@ -16,7 +16,7 @@
  */
 import type { CapacityLedger, CapacityPlanRow, CapacityUnscheduledRow } from '../../shared/dailyPlanPolicy.js'
 import { Icon } from './Icon.js'
-import { useI18n } from '../i18n.js'
+import { createI18n, useI18n } from '../i18n.js'
 
 /** 面板只吃 props；`capacity` 由页面从纯函数结果直接传进来，不做二次加工。 */
 export interface CapacityRulePanelProps {
@@ -62,12 +62,16 @@ export function capacityRowLabels(row: CapacityPlanRow): string[] {
 }
 
 /** 条形读数的 `aria-label`：读屏用户与视觉用户看到的口径必须一致。 */
-export function capacityAriaLabel(capacity: CapacityLedger): string {
-  if (!capacity.readable) return `今日容量不可计算：${capacity.reason ?? '计划数据无法解析'}`
-  return `今日计划投入占比：紧急 ${capacity.byPriority.p0} 分钟、高 ${capacity.byPriority.p1} 分钟、`
-    + `普通 ${capacity.byPriority.p2} 分钟、低 ${capacity.byPriority.p3} 分钟、空闲 ${capacity.free} 分钟；`
-    + `已排 ${capacity.plannedCount} 条 / ${capacity.planned} 分钟（其中今日投入已结束 ${capacity.doneMinutes} 分钟），`
-    + `未排入 ${capacity.unscheduledCount} 条 / 建议投入合计 ${capacity.unscheduledSuggestedMinutes} 分钟。`
+export function capacityAriaLabel(capacity: CapacityLedger, t = createI18n('zh-CN').t): string {
+  if (!capacity.readable) return `${t('今日容量不可计算')}：${t(capacity.reason ?? '计划数据无法解析')}`
+  const { p0, p1, p2, p3, unknown } = capacity.byPriority
+  const other = unknown ? t('优先级未知 {n} 分钟、', { n: unknown }) : ''
+  return t('今日计划投入占比：紧急 {p0} 分钟、高 {p1} 分钟、普通 {p2} 分钟、低 {p3} 分钟、{other}空闲 {free} 分钟；',
+    { p0, p1, p2, p3, other, free: capacity.free })
+    + t('已排 {n} 条 / {m} 分钟（其中今日投入已结束 {done} 分钟），未排入 {count} 条 / 建议投入合计 {suggested} 分钟。', {
+      n: capacity.plannedCount, m: capacity.planned, done: capacity.doneMinutes,
+      count: capacity.unscheduledCount, suggested: capacity.unscheduledSuggestedMinutes,
+    })
 }
 
 const RULE_TEXTS = (defaultEstimateMinutes: number, t: (key: string, params?: Record<string, string | number>) => string): Array<{ title: string; body: string }> => [
@@ -91,11 +95,11 @@ function AuditTable({ rows }: { rows: CapacityPlanRow[] }): JSX.Element {
         {rows.map((row) => (
           <tr key={row.taskId}>
             <td className="t" title={row.title}>{row.title}</td>
-            <td className="p">{row.band.toUpperCase()}</td>
+            <td className="p">{row.band === 'unknown' ? t('优先级未知') : row.band.toUpperCase()}</td>
             <td className="m">{row.minutes}</td>
             <td className="s">
-              <span className="tag">{capacitySourceLabel(row.source)}</span>
-              {capacityRowLabels(row).map((label) => <span key={label} className="tag">{label}</span>)}
+              <span className="tag">{t(capacitySourceLabel(row.source))}</span>
+              {capacityRowLabels(row).map((label) => <span key={label} className="tag">{t(label)}</span>)}
             </td>
           </tr>
         ))}
@@ -173,7 +177,7 @@ export function CapacityRulePanel(props: CapacityRulePanelProps): JSX.Element {
           type="button"
           className="wb-cap-rule-toggle"
           aria-expanded={expanded}
-          aria-label={capacityAriaLabel(capacity)}
+          aria-label={capacityAriaLabel(capacity, t)}
           onClick={() => onExpandedChange(!expanded)}
         >
           {/**
@@ -229,32 +233,34 @@ export function CapacityRulePanel(props: CapacityRulePanelProps): JSX.Element {
             </div>
           )}
 
-          <div className="wb-cap-audit-wrap">
-            <div className="wb-cap-audit-title">{t('账本 · 已排明细（{n} 条 / 合计 {m} min）', { n: capacity.plannedItems.length, m: capacity.planned })}</div>
-            {capacity.plannedItems.length === 0
-              ? <div className="wb-cap-audit-empty">{t('今天还没有排入任何计划投入（「已排」= 0）。下面的未排入区可以直接排入。')}</div>
-              : <AuditTable rows={capacity.plannedItems} />}
-            <div className="wb-cap-audit-total">{t('合计 = 已排')} <b>{capacity.planned}</b> {t('min（其中今日投入已结束')} <b>{capacity.doneMinutes}</b> {t('min）')}</div>
-          </div>
-
-          <div className="wb-cap-unscheduled">
-            <div className="wb-cap-overdue-head">
-              {t('未排入候选')} <b>{capacity.unscheduledCount}</b> {t('条 / 建议投入合计')} <b>{capacity.unscheduledSuggestedMinutes}</b> {t('min —— 默认不计入「已排」')}
+          {capacity.readable && <>
+            <div className="wb-cap-audit-wrap">
+              <div className="wb-cap-audit-title">{t('账本 · 已排明细（{n} 条 / 合计 {m} min）', { n: capacity.plannedItems.length, m: capacity.planned })}</div>
+              {capacity.plannedItems.length === 0
+                ? <div className="wb-cap-audit-empty">{t('今天还没有排入任何计划投入（「已排」= 0）。下面的未排入区可以直接排入。')}</div>
+                : <AuditTable rows={capacity.plannedItems} />}
+              <div className="wb-cap-audit-total">{t('合计 = 已排')} <b>{capacity.planned}</b> {t('min（其中今日投入已结束')} <b>{capacity.doneMinutes}</b> {t('min）')}</div>
             </div>
-            {capacity.unscheduledCount === 0
-              ? <div className="wb-cap-audit-empty">{t('没有未排入的候选（今天到期的、在推进的、已排入的都已经在计划里，或者逾期开关没打开）。')}</div>
-              : <UnscheduledTable rows={capacity.unscheduled} defaultEstimateMinutes={defaultEstimateMinutes} onAddToPlan={onAddToPlan} addingTaskId={addingTaskId} />}
-          </div>
 
-          <label className="wb-cap-switch">
-            <input
-              type="checkbox"
-              checked={includeOverdue}
-              onChange={(e) => onIncludeOverdueChange(e.target.checked)}
-            />
-            <span>{t('显示逾期待办候选')}</span>
-            <span className="hint" title={t('只影响逾期的未完成任务是否出现在候选里；不改「已排」，也不会自动排进计划')}>?</span>
-          </label>
+            <div className="wb-cap-unscheduled">
+              <div className="wb-cap-overdue-head">
+                {t('未排入候选')} <b>{capacity.unscheduledCount}</b> {t('条 / 建议投入合计')} <b>{capacity.unscheduledSuggestedMinutes}</b> {t('min —— 默认不计入「已排」')}
+              </div>
+              {capacity.unscheduledCount === 0
+                ? <div className="wb-cap-audit-empty">{t('没有未排入的候选（今天到期的、在推进的、已排入的都已经在计划里，或者逾期开关没打开）。')}</div>
+                : <UnscheduledTable rows={capacity.unscheduled} defaultEstimateMinutes={defaultEstimateMinutes} onAddToPlan={onAddToPlan} addingTaskId={addingTaskId} />}
+            </div>
+
+            <label className="wb-cap-switch">
+              <input
+                type="checkbox"
+                checked={includeOverdue}
+                onChange={(e) => onIncludeOverdueChange(e.target.checked)}
+              />
+              <span>{t('显示逾期待办候选')}</span>
+              <span className="hint" title={t('只影响逾期的未完成任务是否出现在候选里；不改「已排」，也不会自动排进计划')}>?</span>
+            </label>
+          </>}
 
           <div className="wb-cap-foot">
             {t('默认投入')} {defaultEstimateMinutes} {t('分钟（在设置里改） · 口径见')} docs/adr/0002-capacity-reads-daily-plan.md

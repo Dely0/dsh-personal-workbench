@@ -3,7 +3,7 @@
  *
  * 从入口拆出来的东西（一一对应，没有第二份实现）：
  * - state：`bootstrap` / `tasks` / `pendingCompletions` / `selected` / `taskKnowledge`（设计 §4.1 第 100 行的 5 项）；
- * - ref：`selectedRef`（设计 §4.1 第 119 行：**只镜像选中 ID**，永远不是第二份详情数据）；
+ * - 选择 ID / 代数由 `taskRequests.ts` 的请求控制器独占（不在这里另存一份可写镜像）；
  * - 只读派生：`dicts` / `dictOf` / `pendingMap` / `childrenIndex` / `childrenOf`（设计 §4.1 第 124 行）；
  * - 动作：`refresh` / `loadTaskKnowledge` / `loadTaskDetail` / `patchTask` / `completePlanTask` /
  *   `saveProgress` / `completeTaskFromProgress` / `deferPlanTask`。
@@ -28,11 +28,17 @@
  */
 import { useCallback, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { api } from '../api.js'
-import { localDateString } from '../format.js'
-import { MAX_ESTIMATE_MINUTES } from '../capacity.js'
 import { pendingCompletionMap } from '../taskProgressView.js'
-import type { PendingCompletionView, PendingCompletionsResponse } from '../../shared/contracts.js'
+import type { PendingCompletionView } from '../../shared/contracts.js'
 import type { Bootstrap, Dict, KnowledgeEntry, Task, TaskDetail } from '../viewTypes.js'
+import {
+  completeRestoreSuccess,
+  createTaskCommands,
+  createTaskDataRequests,
+  messageOf,
+  restoreTaskToList,
+  type TaskDataRequests,
+} from '../taskRequests.js'
 
 export type UseTaskDataInput = {
   /** 反馈域注入：详情加载失败时把消息交给入口的错误条（逐字保留拆分前的取值方式）。 */
@@ -64,8 +70,8 @@ export type UseTaskDataResult = {
   childrenIndex: Map<string, Task[]>
   childrenOf: (taskId: string) => Task[] | undefined
   actions: {
-    /** 刷新任务快照（bootstrap + 列表 + 待验收，并按最新选中 ID 补详情）——原 `refresh` 逐字搬迁。 */
-    refresh: () => Promise<void>
+    /** 轮询遇到在途刷新会跳过。其他调用保留立即刷新语义。 */
+    refresh: TaskDataRequests['refresh']
     loadTaskKnowledge: (taskId: string) => Promise<void>
     /** 只**加载详情数据**，不导航、不重置页签（红线见下方注释原文）。 */
     loadTaskDetail: (taskId: string) => void
@@ -119,13 +125,11 @@ export type UseTaskDataResult = {
     /**
      * 清掉当前选中（归档成功 / 任务已被别处删掉两条路径共用）。
      *
-     * 拆分前这句「两连写」`setSelected(null); selectedRef.current = null` 在
-     * `archiveSelectedTask` 里**各写了一遍**（成功分支 + not found 自愈分支）——
-     * 漏掉 ref 那一半会让下一次 `refresh` 又去拉一条已经不存在的详情。
+     * 清空详情与知识并递增选择代数，交给请求控制器统一处理；旧归档/旧响应不能复活或误清。
      */
     clearSelectedTask: () => void
     /**
-     * 当前选中任务 id —— 读 `selectedRef` 这个"最新值镜像"，**异步回调里必须用它**，
+     * 当前选中任务 id —— 读请求控制器里的最新值，**异步回调里必须用它**，
      * 不能用渲染期捕获的 `selected`（提醒、关联会话、归档都踩过这个口径）。
      */
     currentTaskId: () => string | null
@@ -142,7 +146,9 @@ export function useTaskData({ onError, onNotice, onTaskCreated, onSubtaskParentC
   const [pendingCompletions, setPendingCompletions] = useState<PendingCompletionView | null>(null)
   const [selected, setSelected] = useState<TaskDetail | null>(null)
   const [taskKnowledge, setTaskKnowledge] = useState<KnowledgeEntry[]>([])
-  const selectedRef = useRef<string | null>(null)
+  /** 回调始终读最新引用；当前选择 id/代数由请求控制器独占（不在 hook 里另存一份）。 */
+  const handlersRef = useRef({ onError, onNotice })
+  handlersRef.current = { onError, onNotice }
 
   const dicts = useMemo(() => bootstrap?.dictionaries ?? [], [bootstrap])
   const dictOf = useCallback((kind: string) => dicts.filter((d) => d.kind === kind), [dicts])
@@ -172,35 +178,47 @@ export function useTaskData({ onError, onNotice, onTaskCreated, onSubtaskParentC
   }, [tasks])
   const childrenOf = useCallback((taskId: string) => childrenIndex.get(taskId), [childrenIndex])
 
-  const refresh = useCallback(async () => {
-    const [boot, list, pending] = await Promise.all([
-      api<Bootstrap>('/api/workbench/bootstrap'),
-      api<{ tasks: Task[] }>('/api/workbench/tasks'),
-      /**
-       * 待验收投影：**列表刷新共用一次**查询（requirements §3.2 明令不做 N+1）。
-       * 拿不到（旧服务端没有这个端点）时置 `null` → 界面**不显示任何待验收徽标**，
-       * 而不是把每一条都当成"没有待验收"。
-       */
-      api<PendingCompletionsResponse>('/api/workbench/tasks/pending-completions').then((res) => res.pending).catch(() => null),
-    ])
-    setBootstrap(boot); setTasks(list.tasks); setPendingCompletions(pending)
-    if (selectedRef.current !== null) {
-      try {
-        const [detail, ev, rv] = await Promise.all([
-          api<TaskDetail>(`/api/workbench/tasks/${selectedRef.current}`),
-          api<{ events: Array<Record<string, unknown>> }>(`/api/workbench/tasks/${selectedRef.current}/events`).catch(() => ({ events: [] })),
-          api<{ reviews: Array<Record<string, unknown>> }>(`/api/workbench/tasks/${selectedRef.current}/reviews`).catch(() => ({ reviews: [] })),
-          loadTaskKnowledge(selectedRef.current).catch(() => setTaskKnowledge([])),
-        ])
-        setSelected({ ...detail, events: ev.events, reviews: rv.reviews })
-      } catch { setSelected(null); selectedRef.current = null }
-    }
-  }, [])
-
-  const loadTaskKnowledge = async (taskId: string): Promise<void> => {
-    const res = await api<{ entries: KnowledgeEntry[] }>(`/api/workbench/knowledge?source_task_id=${encodeURIComponent(taskId)}`)
-    setTaskKnowledge(res.entries)
+  /**
+   * 任务域请求只此一个所有者：详情/事件/复盘/知识、选择代数与刷新顺序都在
+   * `taskRequests.ts` 里，hook 只把结果接到 React state。
+   */
+  const requestsRef = useRef<TaskDataRequests | null>(null)
+  if (requestsRef.current === null) {
+    requestsRef.current = createTaskDataRequests(api, {
+      onSnapshot: ({ bootstrap: nextBootstrap, tasks: nextTasks, pendingCompletions: nextPending }) => {
+        setBootstrap(nextBootstrap); setTasks(nextTasks); setPendingCompletions(nextPending)
+      },
+      onDetail: setSelected,
+      onKnowledge: setTaskKnowledge,
+      onError: (message) => handlersRef.current.onError(message),
+    })
   }
+  const requests = requestsRef.current
+  const commandsRef = useRef<ReturnType<typeof createTaskCommands> | null>(null)
+  if (commandsRef.current === null) {
+    commandsRef.current = createTaskCommands({
+      request: api,
+      refresh: () => requests.refresh(),
+      selection: {
+        snapshot: () => ({ taskId: requests.currentTaskId(), version: requests.selectionVersion() }),
+        isCurrent: (taskId, version) => requests.isCurrentSelection(taskId, version),
+        clear: requests.clearTaskSelection,
+      },
+      tasks: {
+        snapshotVersion: requests.snapshotVersion,
+        remove: (taskId) => { setTasks((list) => list.filter((task) => task.id !== taskId)) },
+        restore: (task, index) => { setTasks((list) => restoreTaskToList(list, task, index)) },
+      },
+      onError: (message) => handlersRef.current.onError(message),
+      onNotice: (message) => handlersRef.current.onNotice(message),
+    })
+  }
+  const commands = commandsRef.current
+
+  /** 身份恒定：控制器实例只创建一次，useCallback 依赖也恒定。 */
+  const refresh = useCallback((source?: 'poll'): Promise<void> => requests.refresh(source), [requests])
+
+  const loadTaskKnowledge = (taskId: string): Promise<void> => requests.loadKnowledge(taskId)
   /**
    * 只**刷新详情数据**，不碰视图、不碰页签。
    *
@@ -220,13 +238,7 @@ export function useTaskData({ onError, onNotice, onTaskCreated, onSubtaskParentC
    * —— 这条红线就是靠这个分工守住的，别把三者又合回同一个文件。
    */
   const loadTaskDetail = (taskId: string): void => {
-    selectedRef.current = taskId
-    void Promise.all([
-      api<TaskDetail>(`/api/workbench/tasks/${taskId}`),
-      api<{ events: Array<Record<string, unknown>> }>(`/api/workbench/tasks/${taskId}/events`).catch(() => ({ events: [] })),
-      api<{ reviews: Array<Record<string, unknown>> }>(`/api/workbench/tasks/${taskId}/reviews`).catch(() => ({ reviews: [] })),
-      loadTaskKnowledge(taskId).catch(() => setTaskKnowledge([])),
-    ]).then(([detail, ev, rv]) => setSelected({ ...detail, events: ev.events, reviews: rv.reviews })).catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+    requests.loadDetail(taskId)
   }
   const patchTask = async (id: string, patch: Record<string, unknown>): Promise<void> => {
     await api(`/api/workbench/tasks/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) })
@@ -248,12 +260,7 @@ export function useTaskData({ onError, onNotice, onTaskCreated, onSubtaskParentC
    */
   const saveProgress = async (taskId: string, percent: number): Promise<void> => {
     await patchTask(taskId, { progressPercent: percent })
-    /**
-     * 刷新详情但**不动视图**（⑤ 的修复点）。
-     * 旧写法是 `openTaskById(taskId)` —— 它内部 `setView('list')`，
-     * 于是用户在任何别处（日历/今日页）改进度都会被弹回任务列表。
-     */
-    if (selectedRef.current === taskId) loadTaskDetail(taskId)
+    /** patchTask 末尾的 refresh 已按当前选择刷新一次详情；不再额外 loadTaskDetail（会重复拉一套）。 */
   }
   /**
    * 「完成任务」动作（进度档位里的 100）。
@@ -263,7 +270,7 @@ export function useTaskData({ onError, onNotice, onTaskCreated, onSubtaskParentC
    * 有子任务时必须说清"未完成子任务会级联完成"，让用户先确认再点。
    */
   const completeTaskFromProgress = async (taskId: string): Promise<void> => {
-    const task = tasks.find((t) => t.id === taskId) ?? (selectedRef.current === taskId ? selected?.task : undefined)
+    const task = tasks.find((t) => t.id === taskId) ?? (selected?.task.id === taskId ? selected.task : undefined)
     const childCount = childrenIndex.get(taskId)?.length ?? 0
     const question = childCount > 0
       ? `完成任务「${task?.title ?? taskId}」？它有 ${childCount} 个直接子任务，未完成的会被一并级联完成。`
@@ -271,8 +278,7 @@ export function useTaskData({ onError, onNotice, onTaskCreated, onSubtaskParentC
     if (!window.confirm(question)) return
     await patchTask(taskId, { statusCode: 'done' })
     onNotice('任务已完成（未完成子任务已按既有规则级联完成）')
-    /** 同上：完成任务后只刷新详情，不把用户从当前页面弹走。 */
-    if (selectedRef.current === taskId) loadTaskDetail(taskId)
+    /** 同上：refresh 已包含一次详情刷新，不额外 loadTaskDetail，也不把用户从当前页面弹走。 */
   }
   const deferPlanTask = async (taskId: string): Promise<void> => {
     const task = tasks.find((t) => t.id === taskId)
@@ -293,31 +299,15 @@ export function useTaskData({ onError, onNotice, onTaskCreated, onSubtaskParentC
   }
 
   /**
-   * 归档当前选中任务（D17/P7-1：从装配层整条收进本域）。行为逐字保留 ——
-   * 包括「先本地摘掉再发请求」的乐观更新、成功后的三连（清选中 / 提示 / 刷新），
-   * 以及服务端说 not found 时的自愈提示（原实现里那句 `setError(msg)` 仍然无条件走到）。
+   * 先从列表摘掉任务。若归档失败且没有收到新快照，用原列表行回滚。
+   * 归档成功或服务端确认任务不存在时，仅可清除提交时的选择。
    */
   const archiveSelectedTask = (): void => {
     if (selected === null) return
     if (!window.confirm('归档后任务会从工作台列表隐藏（其子任务也会一并从列表隐藏），可在列表页“查看归档”中恢复。确认归档？')) return
-    const id = selected.task.id
-    setTasks((list) => list.filter((t) => t.id !== id))
-    void api(`/api/workbench/tasks/${id}/archive`, { method: 'POST' })
-      .then(() => {
-        clearSelectedTask()
-        onNotice('任务已归档，可在列表页“查看归档”恢复。')
-        void refresh()
-      })
-      .catch((e: unknown) => {
-        const msg = e instanceof Error ? e.message : String(e)
-        // 任务已被别处删掉时不要把用户卡在“点了没反应”：清掉选中并明确告知。
-        if (msg.includes('not found')) {
-          clearSelectedTask()
-          void refresh()
-          onNotice('该任务已不存在，已从当前视图移除')
-        }
-        onError(msg)
-      })
+    const index = tasks.findIndex((task) => task.id === selected.task.id)
+    const original = tasks[index] ?? selected.task
+    void commands.archiveTask(original, index).catch((e: unknown) => onError(messageOf(e)))
   }
 
   /**
@@ -325,7 +315,9 @@ export function useTaskData({ onError, onNotice, onTaskCreated, onSubtaskParentC
    * 以 `onTaskRestored` 注入；次序与拆分前逐字一致：提示 → 退出归档态 → 刷新。
    */
   const restoreTask = (taskId: string): void => {
-    void api(`/api/workbench/tasks/${taskId}/restore`, { method: 'POST' }).then(() => { onNotice('任务已恢复'); onTaskRestored(); void refresh() }).catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+    void api(`/api/workbench/tasks/${taskId}/restore`, { method: 'POST' })
+      .then(() => completeRestoreSuccess({ refresh, onNotice, onTaskRestored, onError }))
+      .catch((e: unknown) => onError(messageOf(e)))
   }
 
   /**
@@ -333,25 +325,11 @@ export function useTaskData({ onError, onNotice, onTaskCreated, onSubtaskParentC
    * payload 字段、耗时夹取规则与顺序、早退条件（空标题不提交）**逐字未改**。
    */
   const createTask = async (form: FormData): Promise<void> => {
-    const title = String(form.get('title') ?? '').trim()
-    if (title === '') return
-    const due = String(form.get('due') ?? '')
-    const dueAt = due === '' ? null : new Date(due).toISOString()
-    const recurrenceCode = String(form.get('recurrence') ?? 'none')
-    const recurrenceAnchor = dueAt !== null ? new Date(dueAt) : new Date()
-    /**
-     * 耗时与全天（v1.15.1）：与编辑弹窗**同一规则**——留空 = null（走默认耗时）、
-     * 非法值当作没填（服务端还会再夹一次，但这里不把脏值发出去）。
-     * 非法值不静默改写：用户看到的是“没填”的语义（详情行会写“未单独设置”）。
-     */
-    const estimatedRaw = String(form.get('estimatedMinutes') ?? '').trim()
-    const estimatedParsed = estimatedRaw === '' ? null : Number(estimatedRaw)
-    const estimatedMinutes = estimatedParsed !== null && Number.isFinite(estimatedParsed) && estimatedParsed >= 1
-      ? Math.min(MAX_ESTIMATE_MINUTES, Math.round(estimatedParsed))
-      : null
-    await api('/api/workbench/tasks', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, description: String(form.get('description') ?? ''), typeCode: String(form.get('type') ?? ''), priorityCode: String(form.get('priority') ?? ''), statusCode: String(form.get('status') ?? 'todo'), workspacePath: String(form.get('workspacePath') ?? '').trim() || null, dueAt, estimatedMinutes, allDay: form.get('allDay') !== null, recurrenceCode: recurrenceCode === 'none' ? null : recurrenceCode, recurrenceRule: recurrenceCode === 'none' ? undefined : { interval: 1, startDate: localDateString(recurrenceAnchor), weekdays: [recurrenceAnchor.getDay()], monthDay: recurrenceAnchor.getDate() } }) })
-    onTaskCreated()
-    await refresh()
+    try {
+      await commands.createTask(form, onTaskCreated)
+    } catch (e: unknown) {
+      onError(messageOf(e))
+    }
   }
 
   /**
@@ -359,20 +337,20 @@ export function useTaskData({ onError, onNotice, onTaskCreated, onSubtaskParentC
    * 以 `onSubtaskParentCleared` 注入；次序与拆分前逐字一致：收表单 → 提示 → 刷新。
    */
   const createSubtask = (form: FormData, parent: Task): void => {
-    const title = String(form.get('title') ?? '').trim()
-    if (title === '') return
-    const due = String(form.get('due') ?? '')
-    void api('/api/workbench/tasks', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title, typeCode: String(form.get('type') ?? parent.typeCode), priorityCode: String(form.get('priority') ?? parent.priorityCode), statusCode: 'todo', parentId: parent.id, dueAt: due === '' ? null : new Date(due).toISOString() }) }).then(() => { onSubtaskParentCleared(); onNotice('子任务已创建'); void refresh() }).catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
+    try {
+      void commands.createSubtask(form, parent, onSubtaskParentCleared).catch((e: unknown) => onError(messageOf(e)))
+    } catch (e: unknown) {
+      onError(messageOf(e))
+    }
   }
 
-  /** 清掉当前选中（`selected` 与它的最新值镜像 `selectedRef` 必须一起清，见类型声明里的说明）。 */
+  /** 清掉当前选中（详情、关联知识与选择代数由请求控制器一起处理）。 */
   const clearSelectedTask = useCallback((): void => {
-    setSelected(null)
-    selectedRef.current = null
-  }, [])
+    requests.clearTaskSelection()
+  }, [requests])
 
-  /** 读当前选中任务 id（`selectedRef` 是"最新值镜像"，异步回调里以此为唯一口径）。 */
-  const currentTaskId = useCallback((): string | null => selectedRef.current, [])
+  /** 读当前选中任务 id（请求控制器里的最新值，异步回调里以此为唯一口径）。 */
+  const currentTaskId = useCallback((): string | null => requests.currentTaskId(), [requests])
 
   return {
     bootstrap,

@@ -194,7 +194,10 @@ DRAFT_ACTIONS = {
 }
 
 # 入口解构出来的名字（本批刻意解构，保持所有调用点文本不变）
-DRAFTS_HOOK_CALL = "const draftsApi = useWorkbenchDrafts({ refresh, onError: setError, onNotice: setNotice })"
+DRAFTS_HOOK_CALL = (
+    "const draftsApi = useWorkbenchDrafts({ refresh, onError: setError, onNotice: setNotice, "
+    "onExpertInstalled: (expert) => { expertInstalledRef.current?.(expert) }, })"
+)
 # P7-3 清理后入口只为 JSX 解构的名字已删，只剩入口真读的两项。
 DESTRUCTURED_RESULT = (
     "const { pendingDraft, allPendingDrafts } = draftsApi"
@@ -296,7 +299,7 @@ if tick_body is not None:
 # ---------------------------------------------------------------- §4 跨域注入
 print("\n§4 跨域注入（设计 §5）")
 
-check("  const { refresh, onError: setError, onNotice: setNotice } = input" in DRAFTS_BARE,
+check("  const { refresh, onError: setError, onNotice: setNotice, onExpertInstalled } = input" in DRAFTS_BARE,
       "注入回调在 hook 里改回域内原名（函数体才不用改）")
 for decl in ["refresh: () => Promise<void>",
              "onError: (message: string | null) => void",
@@ -331,8 +334,9 @@ if poll is not None:
     check(poll.count("setInterval(") == 2,
           f"装配器仍恰好 2 个定时器（5s tick / 15s refresh），实测 {poll.count('setInterval(')}")
     check("setInterval(() => void tick(), 5000)" in poll, "5 秒 tick 周期未改")
-    check("setInterval(() => { void refresh().catch(() => undefined) }, 15000)" in poll,
-          "15 秒 refresh 周期与自带 catch 未改")
+    check("tickGate.current(" in poll and "refreshGate.current(" in poll, "草稿轮询与刷新各自防止重叠")
+    check("setInterval(() => { void refreshGate.current(() => refresh('poll').catch(() => undefined)) }, 15000)"
+          in " ".join(poll.split()), "15 秒刷新经过独立的防重保护，并处理异常")
     check("void tick()\n" in poll, "挂定时器之前先立即跑一次 tick")
     check(poll.count("try {") == 1 and "} catch { /* 轮询失败下轮重试 */ }" in POLLING,
           "两半段共用同一个 `try` / `catch`（异常范围不变；catch 文本按原文比对，剥注释后会消失）")
@@ -342,8 +346,10 @@ check("  }, [refresh, desktopNotify, tickDrafts, tickReminders])" in POLLING_BAR
       "依赖数组把两个 tick 函数显式列出（等价性可被静态检查看见）")
 check("/api/workbench" not in POLLING_BARE,
       "装配器不认识任何端点（纯时段/顺序/异常范围）")
-check("useState" not in POLLING_BARE and "useRef" not in POLLING_BARE,
-      "装配器不持任何状态（无业务状态的 effect 装配器，设计 §5.3）")
+check("useState" not in POLLING_BARE and POLLING_BARE.count("useRef(") == 2
+      and "const tickGate = useRef(createSingleRun())" in POLLING_BARE
+      and "const refreshGate = useRef(createSingleRun())" in POLLING_BARE,
+      "仅保存两个并发控制函数，不持有业务状态")
 check("tickDrafts: (isAlive: () => boolean) => Promise<void>" in POLLING
       and "tickReminders: (isAlive: () => boolean) => Promise<void>" in POLLING
       and "desktopNotify: boolean" in POLLING,
@@ -353,8 +359,8 @@ check(INDEX_BARE.count(POLLING_HOOK_CALL) == 1,
       "入口恰好一处 useWorkbenchPolling 调用点（4 个入参写全，原文整块比对）")
 check(INDEX_BARE.count("useWorkbenchPolling(") == 1,
       "入口 useWorkbenchPolling 恰好 1 个调用点")
-check(INDEX_BARE.count(DRAFTS_HOOK_CALL) == 1,
-      "入口恰好一处 useWorkbenchDrafts 调用点（3 个入参写全）")
+check(" ".join(INDEX_BARE.split()).count(DRAFTS_HOOK_CALL) == 1,
+      "入口只装配一次草稿域，传入刷新、错误、提示和专家安装回调")
 check(INDEX_BARE.count("useWorkbenchDrafts(") == 1, "入口 useWorkbenchDrafts 恰好 1 个调用点")
 check(INDEX_BARE.count(DESTRUCTURED_RESULT) == 1,
       "入口解构了草稿域结果（P7-3 起只剩入口真读的 pendingDraft / allPendingDrafts）")

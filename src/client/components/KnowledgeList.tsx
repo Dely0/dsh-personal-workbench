@@ -84,8 +84,9 @@ export function kindTabs(kinds: readonly Dict[], counts: Readonly<Record<string,
   return buildTabs(kinds, counts, { allLabel: labels.all, otherLabel: labels.other })
 }
 
-export function KnowledgeToolbar({ filters, tabs, tagCounts, total, onChange, onClear, onCreate, onSummarizeDoc, busy = false, t }: {
+export function KnowledgeToolbar({ filters, singleKind, tabs, tagCounts, total, onChange, onClear, onCreate, onSummarizeDoc, busy = false, t }: {
   filters: KnowledgeFilters
+  singleKind?: boolean
   tabs: readonly TabItem[]
   tagCounts: readonly TagCount[]
   total: number
@@ -139,7 +140,7 @@ export function KnowledgeToolbar({ filters, tabs, tagCounts, total, onChange, on
         <button type="button" className="wb-btn" data-kb-summarize disabled={busy} onClick={onSummarizeDoc}><Icon name="file" />{tr('AI 总结本地文档')}</button>
         <button type="button" className="wb-btn" disabled={!knowledgeFilterActive(filters)} data-kb-clear onClick={onClear}>{tr('清空筛选')}</button>
       </div>
-      <TabBar tabs={tabs} selected={filters.kinds} onSelect={(code, multi) => onChange({ kinds: toggleTab(filters.kinds, code, multi), page: 0 })} ariaLabel={tr('知识库分类')} />
+      <TabBar tabs={tabs} selected={filters.kinds} onSelect={(code, multi) => onChange({ kinds: toggleTab(filters.kinds, code, !singleKind && multi), page: 0 })} ariaLabel={tr('知识库分类')} />
       <TagFilter tagCounts={tagCounts} selected={filters.tags} onChange={(tags) => onChange({ tags, page: 0 })} />
     </>
   )
@@ -160,6 +161,13 @@ function row(entry: ContentItem, dicts: readonly Dict[], selectedId: string | un
       key={entry.id}
       className={classes.join(' ')}
       data-kb-row={entry.id}
+      role="button" tabIndex={0}
+      aria-current={selectedId === entry.id}
+      onKeyDown={event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        onOpen(entry)
+      }}
       onClick={() => onOpen(entry)}
     >
       <span className="wb-kb-dot-sm" style={{ background: String(dicts.find((d) => d.code === entry.kindCode)?.config.color ?? '#8a9aa8') }} />

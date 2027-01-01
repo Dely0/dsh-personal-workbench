@@ -63,11 +63,12 @@ function occurrenceDueAt(master: TaskRow, date: Date): { dueAt: string; allDay: 
 export function ensureRecurringInstances(db: DatabaseSync, today = localDateString(), at = nowIso()): number {
   const todayDate = localDateFromString(today)
   if (todayDate === undefined) return 0
+  // 生成规则只用模板自身的 dueAt 和 workspacePath。实例读取时再继承，扫描模板无需逐条回查父级。
   const masters = (db.prepare(`
     SELECT * FROM tasks
     WHERE recurrence_code IN ('daily', 'weekly', 'monthly')
       AND archived = 0 AND status_code NOT IN ('done', 'cancelled')
-  `).all() as unknown as RawTaskRow[]).map((row) => parseTask(row, db)).filter((task): task is TaskRow => task !== undefined)
+  `).all() as unknown as RawTaskRow[]).map((row) => parseTask(row)).filter((task): task is TaskRow => task !== undefined)
 
   let created = 0
   db.exec('BEGIN')

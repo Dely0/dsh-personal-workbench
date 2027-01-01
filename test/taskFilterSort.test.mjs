@@ -5,6 +5,7 @@ import {
   buildTaskTree,
   compareTasks,
   countTaskTreeBy,
+  countTasksByType,
   createTaskSorter,
   filterTaskTree,
   isTaskDueOnDay,
@@ -86,6 +87,98 @@ test('countTaskTreeBy only counts nodes matching keep, not parent context', () =
 
   // 计数只算真正完成的任务
   assert.equal(countTaskTreeBy(filtered, keep), 1)
+})
+
+/* --------------------------- countTasksByType 对拍与访问计数 --------------------------- */
+
+/** 旧实现的逐字对照：按类型数量逐次整树遍历，作为新实现的唯一行为基线。 */
+function legacyCountTasksByType(roots, filter, typeCodes) {
+  const withoutType = { ...filter, typeCodes: [] }
+  const byType = {}
+  for (const code of typeCodes) {
+    byType[code] = countTaskTreeBy(roots, (t) => matchesTaskFilter(t, withoutType) && t.typeCode === code)
+  }
+  return { byType, all: countTaskTreeBy(roots, (t) => matchesTaskFilter(t, withoutType)) }
+}
+
+const typeCountFixture = () => buildTaskTree([
+  task('parent', { title: '项目容器', description: '', typeCode: 'unknown_parent', statusCode: 'todo', priorityCode: 'p3' }),
+  task('child-doing', { parentId: 'parent', title: '登录闪退', description: '复现步骤', typeCode: 'code_impl', statusCode: 'doing', priorityCode: 'p1' }),
+  task('child-todo', { parentId: 'parent', title: '登录页样式', description: '', typeCode: 'code_impl', statusCode: 'todo', priorityCode: 'p2' }),
+  task('grandchild', { parentId: 'child-doing', title: '闪退日志', description: '', typeCode: 'feature_opt', statusCode: 'doing', priorityCode: 'p1' }),
+  task('root-other', { title: '其他任务', description: '顺便提到登录', typeCode: 'legacy_unknown', statusCode: 'todo', priorityCode: 'p2' }),
+  task('root-done', { title: '已完成登录', description: '', typeCode: 'code_impl', statusCode: 'done', priorityCode: 'p1', completedAt: '2024-02-01T00:00:00.000Z' }),
+])
+
+test('countTasksByType: 与逐类型重复遍历的旧算法行为对拍（关键词/状态/优先级/类型忽略/重复 code/未知类型/空树/父链上下文）', () => {
+  const tree = typeCountFixture()
+  // 重复 code 与缺失 code 都在基线里：重复 code 只产出一个键，缺失类型为 0
+  const typeCodes = ['code_impl', 'feature_opt', 'code_impl', 'boss_request']
+  const cases = [
+    EMPTY_TASK_FILTER,
+    { ...EMPTY_TASK_FILTER, keyword: '登录' },
+    { ...EMPTY_TASK_FILTER, keyword: '闪退' },
+    { ...EMPTY_TASK_FILTER, keyword: '   ' },
+    { ...EMPTY_TASK_FILTER, statusCodes: ['doing'] },
+    { ...EMPTY_TASK_FILTER, priorityCodes: ['p1'] },
+    { ...EMPTY_TASK_FILTER, statusCodes: ['doing'], priorityCodes: ['p1'] },
+    { ...EMPTY_TASK_FILTER, keyword: '登录', statusCodes: ['doing'] },
+    { ...EMPTY_TASK_FILTER, typeCodes: ['feature_opt'] },
+    { ...EMPTY_TASK_FILTER, keyword: '登录', typeCodes: ['code_impl', 'boss_request'] },
+  ]
+  for (const filter of cases) {
+    assert.deepEqual(
+      countTasksByType(tree, filter, typeCodes),
+      legacyCountTasksByType(tree, filter, typeCodes),
+      '与旧算法不一致：' + JSON.stringify(filter),
+    )
+  }
+
+  const all = countTasksByType(tree, EMPTY_TASK_FILTER, typeCodes)
+  assert.equal(all.all, 6, '未知类型与重复 code 都不影响总数：所有满足条件的行都计入')
+  assert.deepEqual(all.byType, { code_impl: 3, feature_opt: 1, boss_request: 0 }, '重复 code 不重复计数、未出现/缺失的类型为 0')
+  assert.equal(Object.hasOwn(all.byType, 'legacy_unknown'), false, '未列出的未知类型不凭空生成 byType 键')
+  assert.equal(Object.hasOwn(all.byType, 'unknown_parent'), false)
+
+  const keyword = countTasksByType(tree, { ...EMPTY_TASK_FILTER, keyword: '登录' }, typeCodes)
+  assert.equal(keyword.all, 4, '父链上下文节点（项目容器）不满足关键词，不计入；满足关键词的未知类型仍计入 all')
+  assert.deepEqual(keyword.byType, { code_impl: 3, feature_opt: 0, boss_request: 0 })
+
+  const typeIgnored = countTasksByType(tree, { ...EMPTY_TASK_FILTER, typeCodes: ['feature_opt'] }, typeCodes)
+  assert.deepEqual(typeIgnored, all, '计数忽略当前类型筛选自身（否则其他 Tab 会全变 0）')
+
+  assert.deepEqual(
+    countTasksByType([], { ...EMPTY_TASK_FILTER, keyword: 'x' }, ['code_impl', 'code_impl', 'missing']),
+    { byType: { code_impl: 0, missing: 0 }, all: 0 },
+    '空树仍返回全部已选类型为 0（含重复 code）且 all 为 0',
+  )
+})
+
+test('countTasksByType: 每个树节点只访问一次（不随类型数量重复遍历）', () => {
+  let taskReads = 0
+  let childrenReads = 0
+  const tracked = (t, children = []) => ({
+    get task() { taskReads += 1; return t },
+    get children() { childrenReads += 1; return children },
+  })
+  const tree = [
+    tracked(task('p', { title: '容器', typeCode: 'unknown_parent' }), [
+      tracked(task('c1', { parentId: 'p', title: '登录', typeCode: 'code_impl' }), [
+        tracked(task('g1', { parentId: 'c1', title: '闪退日志', typeCode: 'feature_opt' })),
+      ]),
+      tracked(task('c2', { parentId: 'p', title: '登录', typeCode: 'legacy_unknown' })),
+    ]),
+  ]
+  const result = countTasksByType(
+    tree,
+    { ...EMPTY_TASK_FILTER, keyword: '登录' },
+    ['code_impl', 'feature_opt', 'boss_request'],
+  )
+  assert.equal(result.all, 2)
+  assert.deepEqual(result.byType, { code_impl: 1, feature_opt: 0, boss_request: 0 })
+  const nodeCount = 4
+  assert.equal(taskReads, nodeCount, '每个节点只读一次 task（实际 ' + taskReads + ' 次）')
+  assert.equal(childrenReads, nodeCount, '每个节点只读一次 children（实际 ' + childrenReads + ' 次）')
 })
 
 test('isTaskDueOnDay excludes cancelled tasks from calendar markers', () => {

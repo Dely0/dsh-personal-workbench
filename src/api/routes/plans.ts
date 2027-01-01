@@ -18,7 +18,7 @@ import {
   addDailyPlanItem, deleteDailyPlan, getDailyPlan, updateDailyPlan, updateDailyPlanItem,
   type DailyPlanRow, type ManualPlanItemInput,
 } from '../../db/repo.js'
-import { isLoopbackRequest, pathSegments, PERIOD_DATE_RE, PLANS_PREFIX, readJsonBody, writeJson } from './helpers.js'
+import { isLoopbackRequest, pathSegments, PERIOD_DATE_RE, PLANS_PREFIX, publicDailyPlan, readJsonBody, writeJson } from './helpers.js'
 
 /** 服务器本地日的 YYYY-MM-DD（与仓储层 `localDateString` 同口径，这里不 import 客户端模块）。 */
 function localDateString(now = new Date()): string {
@@ -39,17 +39,8 @@ export function localDayRange(date: string): { startMs: number; endMs: number } 
  * 计划回执形状：`readable=false` 时界面显示"不可计算"，`taskStatusCode` 让行内能
  * 标注"任务不存在/已关闭"（计划行本身仍然保留，那是历史记录）。
  */
-function planResponse(db: DatabaseSync, plan: DailyPlanRow | undefined): Record<string, unknown> {
-  if (plan === undefined) return { ok: true, plan: null }
-  const rows = db.prepare('SELECT id, status_code, archived FROM tasks').all() as unknown as Array<{ id: string; status_code: string; archived: number }>
-  const statusOf = new Map(rows.map((row) => [row.id, row.archived === 1 ? 'archived' : row.status_code]))
-  return {
-    ok: true,
-    plan: {
-      ...plan,
-      items: plan.items.map((item) => ({ ...item, taskStatusCode: statusOf.get(item.taskId) ?? 'missing' })),
-    },
-  }
+function planResponse(db: DatabaseSync, plan: DailyPlanRow | undefined) {
+  return { ok: true, plan: publicDailyPlan(db, plan) }
 }
 
 function readItemsFromBody(body: Record<string, unknown>): ManualPlanItemInput[] | undefined {
@@ -134,7 +125,7 @@ export function makePlanRoutes(db: DatabaseSync): WebRoute[] {
             const status = /不存在/.test(result.error) ? 404 : 400
             return writeJson(res, status, { error: result.error })
           }
-          const payload = planResponse(db, result.plan) as { plan: unknown }
+          const payload = planResponse(db, result.plan)
           /**
            * `addedTaskIds` = 本次**真正落库**的那几条（ADR0010：在父任务上点一键排入会展开成
            * 它下面所有未完成叶子）。回执必须回显它，界面才能说清"替用户排了哪几条"，

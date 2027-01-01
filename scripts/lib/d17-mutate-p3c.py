@@ -7,7 +7,7 @@
 本批的判据面比前几批**多一半在 python 出口自检里**（视图纯度、开关语义分开、唯一所有者），
 所以 `run_checks` 同时支持 `node --test <file>.mjs` 与 `python <file>.py` 两类目标。
 
-为什么这七条：
+验证范围如下。
 - M-P3C-1/2 盯设计 §3 的硬规矩"`views/` 不发 HTTP、不持有 state"（本批刚把两个弹窗的 JSX 搬进视图）；
 - M-P3C-3 盯模式 3（`setShowForm` 的**开关**与**关闭**两个语义收成两个动作后不许再合并）；
 - M-P3C-4 盯"表单域状态只有一个 owner"（`formWorkspace` 原先在入口中部，最容易漏搬一半）；
@@ -15,6 +15,7 @@
   写成 `forms.actions`（每帧新对象）会让编辑弹窗刚打开就被关掉 —— 这是**运行时** bug，typecheck 看不见；
 - M-P3C-6/7 反向验证本批**改指新 owner** 的两条既有判据（`workspacePickerWiring` 的 FormData 字段名、
   `taskDetailWiring` 的编辑草稿契约类型）—— 这两条如果还只查入口，搬家后会空洞通过。
+- M-P3C-8 保护每次打开新建表单时清空上次选择的工作区。
 
 用法：python scripts/lib/d17-mutate-p3c.py
 """
@@ -47,15 +48,15 @@ MUTATIONS = [
     (
         "M-P3C-2 视图自己存一份 state（展示组件不再无状态）",
         VIEW,
-        "}: TaskEditModalProps): JSX.Element {\n  return (",
-        "}: TaskEditModalProps): JSX.Element {\n  const [hover, setHover] = useState(false)\n  return (",
+        "}: TaskEditModalProps): JSX.Element {",
+        "}: TaskEditModalProps): JSX.Element {\n  const [hover, setHover] = useState(false)",
         [EXIT_CHECK],
     ),
     (
         "M-P3C-3 closeCreate 写成开关（模式 3：同名不同语义被合并）",
         HOOK,
-        "const closeCreate = useCallback((): void => { setShowForm(false) }, [])",
-        "const closeCreate = useCallback((): void => { setShowForm((v) => !v) }, [])",
+        "setCreateForm((current) => current === createForm ? null : current)",
+        "setCreateForm((current) => current === null ? Symbol() : null)",
         [EXIT_CHECK],
     ),
     (
@@ -85,6 +86,13 @@ MUTATIONS = [
         "const [editDraft, setEditDraft] = useState<TaskEditDraft | null>(null)",
         "const [editDraft, setEditDraft] = useState<any>(null)",
         [DETAIL_TEST],
+    ),
+    (
+        "M-P3C-8 移除工作区重置效果对新表单实例的依赖",
+        HOOK,
+        "if (createForm !== null) setFormWorkspace('') }, [createForm]",
+        "if (createForm !== null) setFormWorkspace('') }, []",
+        [PICKER_TEST],
     ),
 ]
 

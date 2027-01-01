@@ -6,7 +6,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { parseTask, effectiveDueAtForTask, effectiveWorkspacePathForTask, appendEvent, collectArchivedDescendants, isDescendantOf, type RawTaskRow } from './task-primitives.js'
+import { parseTask, effectiveDueAtForTask, effectiveWorkspacePathForTask, appendEvent, collectArchivedDescendants, createAncestorRowResolver, isDescendantOf, type RawTaskRow } from './task-primitives.js'
 import { listDictionaries } from './dictionaries.js'
 import { nowIso, type TaskInput, type TaskPatch, type TaskRow } from '../repo.js'
 
@@ -109,7 +109,8 @@ export function createTask(db: DatabaseSync, input: TaskInput, actor = 'user', a
 }
 
 export function getTask(db: DatabaseSync, id: string): TaskRow | undefined {
-  return parseTask(db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as RawTaskRow | undefined, db)
+  const row = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as RawTaskRow | undefined
+  return parseTask(row, db)
 }
 
 export function listTasks(db: DatabaseSync, opts: { includeArchived?: boolean; parentId?: string | null } = {}): TaskRow[] {
@@ -123,9 +124,12 @@ export function listTasks(db: DatabaseSync, opts: { includeArchived?: boolean; p
   // 归档视图（includeArchived）不走这条过滤，它由 listArchivedTasks 自己带出整棵子树。
   const excluded = includeArchived ? new Set<string>() : collectArchivedDescendants(db, all)
   const priorityWeights = new Map(listDictionaries(db, 'priority').map((entry) => [entry.code, Number(entry.config.weight ?? 99)]))
+  // 请求内原始行 resolver：全量列表已拿到所有行 → 祖先继承零额外 SQL；
+  // parentId 过滤只拿到一层 → 缺失祖先按需回查一次并在本次调用内复用（不跨查询缓存）。
+  const resolveAncestor = createAncestorRowResolver(db, all)
   return all
     .filter((row) => (includeArchived || row.archived === 0) && !excluded.has(row.id))
-    .map((row) => parseTask(row, db))
+    .map((row) => parseTask(row, db, resolveAncestor))
     .filter((task): task is TaskRow => task !== undefined)
     .sort((a, b) => {
       const rank = (task: TaskRow): number => {
@@ -228,4 +232,3 @@ export function updateTask(db: DatabaseSync, id: string, patch: TaskPatch, actor
   }
   return next
 }
-

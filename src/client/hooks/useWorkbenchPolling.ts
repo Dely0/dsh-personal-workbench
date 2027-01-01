@@ -30,7 +30,8 @@
  * 而不是靠注释声明 —— 谁哪天给 `tickDrafts` 塞进一个会变的闭包值，这里就会立刻多重建、
  * 且 `d17-p5c-exit-check.py` 会红。
  */
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
+import { createSingleRun } from '../taskRequests.js'
 
 export interface UseWorkbenchPollingInput {
   /** 草稿域的一次拉取（5 秒 tick 的前半段）；失败向外抛，由本 hook 的 catch 吞掉。 */
@@ -38,24 +39,31 @@ export interface UseWorkbenchPollingInput {
   /** 提醒域的一次拉取（5 秒 tick 的后半段）；失败向外抛，由本 hook 的 catch 吞掉。 */
   tickReminders: (isAlive: () => boolean) => Promise<void>
   /** 任务数据域的 15 秒刷新（自带 catch，与原文本一致）。 */
-  refresh: () => Promise<void>
+  refresh: (source: 'poll') => Promise<void>
   /** 依赖重建键：设置域 `settings.desktopNotify`（原 effect 依赖数组里的那一项）。 */
   desktopNotify: boolean
 }
 
 export function useWorkbenchPolling(input: UseWorkbenchPollingInput): void {
   const { tickDrafts, tickReminders, refresh, desktopNotify } = input
+  /** 闸门跨 effect 重建保留：上一轮未结束时，新 effect 的定时器也不能再起一轮。 */
+  const tickGate = useRef(createSingleRun())
+  const refreshGate = useRef(createSingleRun())
   useEffect(() => {
     let alive = true
     const tick = async () => {
-      try {
-        await tickDrafts(() => alive)
-        await tickReminders(() => alive)
-      } catch { /* 轮询失败下轮重试 */ }
+      await tickGate.current(async () => {
+        try {
+          await tickDrafts(() => alive)
+          await tickReminders(() => alive)
+        } catch { /* 轮询失败下轮重试 */ }
+      })
     }
     void tick()
     const timer = setInterval(() => void tick(), 5000)
-    const refreshTimer = setInterval(() => { void refresh().catch(() => undefined) }, 15000)
+    const refreshTimer = setInterval(() => {
+      void refreshGate.current(() => refresh('poll').catch(() => undefined))
+    }, 15000)
     return () => { alive = false; clearInterval(timer); clearInterval(refreshTimer) }
   }, [refresh, desktopNotify, tickDrafts, tickReminders])
 }

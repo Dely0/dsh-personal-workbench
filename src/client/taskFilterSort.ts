@@ -165,12 +165,23 @@ export function countTasksByType<T extends TaskLike>(
   typeCodes: readonly string[],
 ): { byType: Record<string, number>; all: number } {
   const withoutType: TaskFilterState = { ...filter, typeCodes: [] }
-  // 复用 countTaskTreeBy：条数口径与列表渲染（filterTaskTree + 同样的谓词）保持同一个实现
+  const tracked = new Set(typeCodes)
   const byType: Record<string, number> = {}
-  for (const code of typeCodes) {
-    byType[code] = countTaskTreeBy(roots, (t) => matchesTaskFilter(t, withoutType) && t.typeCode === code)
+  for (const code of typeCodes) byType[code] = 0
+  let all = 0
+  // 单次遍历：匹配条件仍复用 matchesTaskFilter（忽略类型自身），每个节点只访问一次
+  const walk = (nodes: TaskTreeNode<T>[]): void => {
+    for (const node of nodes) {
+      const task = node.task
+      if (matchesTaskFilter(task, withoutType)) {
+        all += 1
+        if (tracked.has(task.typeCode)) byType[task.typeCode] = (byType[task.typeCode] ?? 0) + 1
+      }
+      walk(node.children)
+    }
   }
-  return { byType, all: countTaskTreeBy(roots, (t) => matchesTaskFilter(t, withoutType)) }
+  walk(roots)
+  return { byType, all }
 }
 
 const sameDay = (a: Date, b: Date): boolean => a.toDateString() === b.toDateString()
